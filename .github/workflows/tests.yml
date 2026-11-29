@@ -194,6 +194,27 @@ jobs:
         working-directory: tools/e2e
         run: npx playwright test
 
+      # ── P-158：自研 function test 进 CI ────────────────────────────────────────
+      # 背景：FT 82 条门禁自 2026-11-08（C-51）起被 `.gitignore` 挡在库外，只能人手跑，
+      # 于是 11-22 那种"spec 改了、守它的断言没跟着改"的红可以躺 6 天没人看见。
+      # 本批把 `Test/` 迁到 `tools/ft/` 并入库，这两步才有意义（退出码三档：0 绿 / 1 门禁红 / 2 用法或环境错）。
+      #
+      # 为什么拆两步：`--group` 与 `--only` 是 **AND** 关系，一次调用表达不了"7 个域 + 两条闸"。
+      # 为什么只跑这 7 个域：`docs` / `meta` 组里有相当一批用例要读文档根（文档根不在本仓，CI 上没有），
+      # 它们在本机是门禁、在 CI 只能是"缺席即降级"—— 与其把红当常态，不如不收集。
+      # 站点来自上面那个 nohup 自检实例（14074），Playwright 跑完后它还在。
+      - name: function test（自研 FT · 7 个功能域）
+        working-directory: .
+        run: >-
+          node tools/ft/functiontest.mjs --base http://localhost:14074
+          --group game2048,tetris,lovetime,woodfish,minesweeper,navigation,lianliankan
+
+      # 守卫漂移闸（FT-84：spec 里的关键判据体没被削弱）+ FT 资产完整性（FT-55：tools/ft 确实在库里）。
+      # 这两条都不读文档根，正好是"改了 spec 就该有人叫"的那两条。
+      - name: function test（自研 FT · 守卫漂移闸）
+        working-directory: .
+        run: node tools/ft/functiontest.mjs --base http://localhost:14074 --only FT-55,FT-84
+
       - name: 上传 Playwright 报告
         if: always()
         uses: actions/upload-artifact@v4

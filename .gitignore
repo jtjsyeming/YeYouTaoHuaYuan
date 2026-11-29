@@ -44,8 +44,11 @@ test-results/
 # WorkBuddy workspace data
 .workbuddy/
 
-# 本地功能测试脚本（FT 用例），仅本机运行，不入库（2026-11-08 用户指定）
-Test/
+# 自研 function test（FT 用例）：P-158（2026-11-28）起**入库**到 tools/ft/，让它能进 CI。
+# （C-51 / 2026-11-08 曾整目录移出版本库；那条决定已被本次推翻。）
+# 只排除跑批产物：--json 结果与日志。
+tools/ft/results/*
+!tools/ft/results/.gitkeep
 
 # 设计/测试文档已于 2026-11-08 迁出本仓库，独立存放（P-035/P-037）：
 # 防自动化任务/旧脚本误在工作区重建该目录，产生一堆未跟踪文件

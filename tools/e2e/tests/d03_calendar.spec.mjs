@@ -18,7 +18,7 @@ const clampAddYears = (d, n) => clampAddMonths(d, n * 12);
 
 /**
  * 期望值必须与产品同口径：LoveTime.razor:227 的 (now - t2).Days 是 TimeSpan 的**向零截断**（正数即 floor），
- * 而 Test/functiontest.mjs:125 的独立实现也是 floor。
+ * 而 tools/ft/functiontest.mjs:125 的独立实现也是 floor。
  * 禁止改回 Math.round —— now 含时分秒，本地 12:00 之后 round 必然进位，会让 LT-26/27/28 上午绿、下午红（P-001）。
  * 冻结时刻自检见 LT-28 末尾的「口径」check。
  */

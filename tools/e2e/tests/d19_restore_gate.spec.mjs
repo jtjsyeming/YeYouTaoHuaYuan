@@ -5,7 +5,7 @@
 //   ① 服务端预渲染 HTML 的形态（session-loading + 五个按钮 disabled）—— 确定性快照，不受时序影响；
 //   ② 恢复完成后门闸必须解除（防"关不回去"：比 P-006 更严重的倒退是永远点不动）；
 //   ③ "看到即已存"：DOM 出现该步之后再刷新，盘面必须保持（await 落盘带来的不变式）。
-// 窗口内点击的拦截能力交给 Test/functiontest.mjs 的 FT-08（它用 element.click()，绕得过 disabled）。
+// 窗口内点击的拦截能力交给 tools/ft/functiontest.mjs 的 FT-08（它用 element.click()，绕得过 disabled）。
 import { expect, test } from '@playwright/test';
 import {
   check, checkEq, clickDir, moveOnce, open, readBoard, readScore, readSession, simulate, sleep, waitArchiveBoard,
