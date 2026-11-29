@@ -57,6 +57,9 @@ jobs:
     env:
       ASPNETCORE_ENVIRONMENT: Development
       DOTNET_ENVIRONMENT: Development
+      # P-156：outputDir 默认在仓库外（`os.tmpdir()/jtjsym-e2e-results`）。CI 要回传失败现场，
+      # 就把它指到 runner 自己的临时目录，下面 upload 用**同一个表达式**，两边不会走散。
+      PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
     steps:
       - uses: actions/checkout@v4
 
@@ -203,12 +206,13 @@ jobs:
       # 诊断《32》v2 §2.4 实测：`playwright-report/index.html` 是**自包含单文件**，
       # 里面 0 张 png —— 截图与 `error-context.md`（ARIA 快照）全在报告外，从没被回传过。
       # 光有错误文本不足以定位"元素不可见/尺寸不对"这类失败，所以把 test-results 一起收上来。
-      # 路径写 `tools/e2e/test-results` 是对的：config 未设 outputDir，默认落在 config 所在目录。
+      # 路径必须与 config 的 outputDir 同源（P-156）：它已迁出仓库，`tools/e2e/test-results` 现在
+      # 永远是空目录 —— 照抄旧路径会**静默收不到任何失败现场**（`if-no-files-found: ignore` 连警告都没有）。
       - name: 上传失败现场（截图 + error-context.md + env-snapshot.json）
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-results
-          path: tools/e2e/test-results
+          path: ${{ runner.temp }}/pw-results
           retention-days: 14
           if-no-files-found: ignore

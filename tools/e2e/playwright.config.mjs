@@ -24,8 +24,19 @@ const SITE_MANAGED = process.env.PW_SITE_MANAGED === '1';
 // 漏了就是 LL-39 落盘断言 + LL-42 失败文案整链假红（产品全绿，只有这两条在叫）。
 export const LLK_DATA_DIR = path.join(os.tmpdir(), 'jtjsym-e2e-llk');
 
+// P-156：**输出目录必须离开仓库**。默认落 `tools/e2e/test-results/` 时，Playwright 每轮开机
+// 都要清空它；该目录一旦积到 200 项以上（实测 214 项），宿主侧的批量删除会失败 ⇒
+// **整批 0 条执行、exit 1**，而屏幕上看起来"跑过了"。迁到系统临时目录后，被清空的永远是
+// 一个跑完就该丢的空目录，且仓库里不再堆测试产物（`test-results/` 本就被 .gitignore 忽略，
+// 所以这不是 FT-53 的问题，纯粹是"删不动就整批不跑"）。
+// CI 要回传失败现场（截图 + error-context.md + env-snapshot.json），所以留 `PW_OUTPUT_DIR`
+// 覆盖口：workflow 把它指到 `${{ runner.temp }}/pw-results` 再从同一路径 upload。
+const OUTPUT_DIR = process.env.PW_OUTPUT_DIR ?? path.join(os.tmpdir(), 'jtjsym-e2e-results');
+
 export default defineConfig({
   testDir: './tests',
+  // P-156：见上方 OUTPUT_DIR 的注释 —— 默认仓库外，CI 用 PW_OUTPUT_DIR 覆盖后再 upload。
+  outputDir: OUTPUT_DIR,
   // 默认 undefined = 回到 Playwright 默认 glob。**不要**写成 /.*\.spec\.mjs/：
   // 那会把 .spec.js / .spec.ts 一并排除，属隐性语义收窄 —— 将来"文件在、用例不在"比红更难查。
   // PW_RELEASE=1 时才把 *.manual.mjs 收进来（发布前清单三条）。
