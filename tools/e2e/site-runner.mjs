@@ -277,6 +277,10 @@ async function run() {
     say(`启动站点 pid=${child.pid} → ${baseUrl}（日志 ${logTarget}）`);
 
     child.on('exit', code => {
+      // P-149：本次启动打开的那个日志 fd 必须在这里关掉。站点点重启一次就漏一个句柄，
+      // 攒够了 `fs.openSync(logTarget,'a')` 会抛 `EBUSY` ⇒ 看护脚本自己起不来，
+      // 而症状是"跑批莫名超时"（站点没被重新拉起）。子进程持有自己的一份副本，父进程这份不关只泄漏在父进程。
+      try { fs.closeSync(out); } catch { /* 已关或 fd 无效，忽略 */ }
       if (stopping) return;
       const aliveMs = Date.now() - startedAt;
       fastDeaths = aliveMs < FAST_DEATH_MS ? fastDeaths + 1 : 0;
