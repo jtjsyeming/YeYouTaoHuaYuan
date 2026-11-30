@@ -4,7 +4,7 @@ import { ft } from '../../runner/index.mjs';
 import { fresh, openWithStorage, waitStable } from '../../runner/browser.mjs';
 import { LLK_SEEN } from '../../fixtures/llk.mjs';
 
-// ⚠ v2.7（H-023）起必须按 `data-face` 过滤：320 个格位里只有 134~216 格有方块，
+// ⚠ v2.7（H-023）起必须按 `data-face` 过滤：320 个格位里只有 128~130 格有方块，
 //   其余是空位与黑块 —— **都没有 data-face**，也不可点（空位带 `.is-gone`，点它 30s 超时）。
 //   过滤前 `.slice(0,12)` 取到的第 0 格就是空位，FT-72 首跑就是这么超时的。
 const firstFaces = page => page.evaluate(() => [...document.querySelectorAll('.llk-cell[data-face]')]
@@ -44,7 +44,7 @@ ft('FT-72', 'lianliankan', '点错不同图案_反馈槽_只出一行且带角�
   } finally { await bctx.close(); }
 });
 
-ft('FT-73', 'lianliankan', '提示按钮_每局三次_用尽后禁用并高亮一对', async (browser, ctx) => {
+ft('FT-73', 'lianliankan', '提示按钮_每局次数_用尽后禁用并高亮一对', async (browser, ctx) => {
   const { ctx: bctx, page, errs } = await fresh(browser);
   try {
     await openWithStorage(page, ctx.base, '/lianliankan', LLK_SEEN, 900);
