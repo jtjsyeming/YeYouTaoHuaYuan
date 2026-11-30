@@ -40,6 +40,13 @@ public static class LlkCopy
     /// <summary>状态行里的提示按钮。次数由 Core 给，页面不自己减。</summary>
     public static string HintButton(int left) => $"提示 {left}";
 
+    /// <summary>
+    /// 状态行里的「灵感闪现」按钮（《61》C-118）。<b>不写剩余次数</b>：
+    /// 它只有 1 次，写成「灵感闪现 1」会让人以为是"可用的第 1 次"（复数感）；
+    /// 用「· 用完」这一截把宽度补齐，按下去之后按钮不至于突然变窄、让状态行重排。
+    /// </summary>
+    public static string FlashButton(int left) => left > 0 ? "灵感闪现" : "灵感闪现 · 用完";
+
     /// <summary>「图案不同」的裸文案：角色名取不到（编号越界）时退化用它，不拼空名。</summary>
     public const string DifferentFacesBare = "图案不同";
 

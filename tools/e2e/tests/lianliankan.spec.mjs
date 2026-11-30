@@ -2348,4 +2348,79 @@ test.describe('生肖月主题（H-023）', () => {
     check('LL-52-键分离', keys.includes(MAIN) && keys.includes(PAST_KEY) && MAIN !== PAST_KEY,
       `localStorage 里的最快键=${JSON.stringify(keys)}（应同时有主键与 ${past} 子键）`);
   });
+
+  // ───────────────────────── 「灵感闪现」（《61》C-118） ─────────────────────────
+  //
+  // 它**不是** Core 里的第二个消除入口，而是"替玩家点两下 OnCellClickedAsync" ——
+  // 于是画线 / 存档 / 通关 / 超时 / 死局重排全都自动走同一条路。判据要盯的正是
+  // "副作用真的发生了"（少两块、存档里有 flash、通关遮罩按预期出现或不出现）。
+
+  test('LL-53 灵感闪现：替你消掉一对同脸、按钮随即禁用（《61》）', async ({ page }) => {
+    await openLlk(page);
+    // ⚠ **别用"2 块盘"**：消完就通关，胜利遮罩会盖住状态行 —— "按钮禁用"读不到，
+    //   而用例看着还挺绿。4 块（2 对）= 消一对后仍非空盘。
+    await seedSession(page, {
+      cells: cellsWith([[idx(0, 0), 1], [idx(0, 1), 1], [idx(7, 4), 2], [idx(7, 5), 2]]),
+      elapsed: 4,
+    });
+
+    const flashText = () =>
+      page.evaluate(() => (document.querySelector('.llk-flash-btn')?.textContent ?? '').trim());
+
+    const before = await readCells(page);
+    check('LL-53-前置', before.filter(v => v > 0).length === 4 && before[idx(7, 4)] === 2 && before[idx(7, 5)] === 2,
+      `块数=${before.filter(v => v > 0).length}、row7 两格=${before[idx(7, 4)]}/${before[idx(7, 5)]}（应 4、2/2；不等于说明档被成对闸丢弃）`);
+    check('LL-53-初值', (await flashText()) === '灵感闪现', `按钮="${await flashText()}"（应「灵感闪现」）`);
+
+    // ★ 坑 1：**先选中这对里的一格**再点闪现。不清选中，第一击会命中 `selectedIdx == idx`
+    //   的"再点一次 = 取消选中"分支 ⇒ 闪现变成"点一下取消、点一下选中"，一对都没消，
+    //   而按钮照样变禁用（玩家白丢一次）。这一击把"先清 selectedIdx"钉死。
+    await clickCell(page, idx(7, 4));
+    checkEq('LL-53-预选', await page.$$eval('.llk-cell.is-selected', els => els.map(e => Number(e.getAttribute('data-idx')))),
+      [idx(7, 4)]);
+
+    await page.locator('.llk-flash-btn').click();
+    // 两击之间有 SignalR 往返 ⇒ 固定 sleep 判"消完了"是碰运气，poll 块数
+    await expect.poll(async () => (await readCells(page)).filter(v => v > 0).length, { timeout: 8000 }).toBe(2);
+
+    const after = await readCells(page);
+    const removed = before.map((v, i) => (v > 0 && after[i] === 0 ? i : -1)).filter(i => i >= 0);
+    check('LL-53-消一对', removed.length === 2 && before[removed[0]] === before[removed[1]],
+      `减掉 ${removed.length} 格（idx=${removed.join('/')}）face=${removed.map(i => before[i]).join('/')}（应 2 格、同脸）`);
+
+    // 从底部开始（FindHintPair 的 preferBottom）：正扫会一路啃左上角，玩家的感受是"它老在角落帮我"
+    checkEq('LL-53-从底部', removed, [idx(7, 4), idx(7, 5)]);
+
+    check('LL-53-未通关', (await page.locator('.llk-win').count()) === 0,
+      '4 块盘消掉一对后不该通关（出现胜利遮罩说明闪现多消了一对）');
+
+    await expect.poll(() => page.locator('.llk-flash-btn').isDisabled(), { timeout: 5000 }).toBe(true);
+    check('LL-53-用完文案', (await flashText()) === '灵感闪现 · 用完', `按钮="${await flashText()}"（应用完）`);
+    check('LL-53-提示不受影响', (await page.locator('.llk-hint-btn').isDisabled()) === false,
+      '闪现用完不该连带禁用「提示」（两者是独立的两种辅助）');
+  });
+
+  test('LL-54 闪现次数落盘：刷新后仍禁用（快照加 flash 键、不升版）', async ({ page }) => {
+    await openLlk(page);
+    await seedSession(page, {
+      cells: cellsWith([[idx(0, 0), 1], [idx(0, 1), 1], [idx(7, 4), 2], [idx(7, 5), 2]]),
+      elapsed: 4,
+    });
+
+    await page.locator('.llk-flash-btn').click();
+    await expect.poll(async () => (await readCells(page)).filter(v => v > 0).length, { timeout: 8000 }).toBe(2);
+
+    // 先看存档本身，再看 UI：存储对了而 UI 错 = 恢复流程漏读；存储就是错的 = ToSnapshot 漏写
+    const raw = JSON.parse((await sessionRaw(page)) || '{}');
+    check('LL-54-落盘', raw.flash === 0, `存档 flash=${JSON.stringify(raw.flash)}（应 0；undefined ⇒ ToSnapshot 漏写 Flash）`);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.Blazor, null, { timeout: 15000 }).catch(() => {});
+    await sleep(1400);
+    const text = (await page.evaluate(() =>
+      (document.querySelector('.llk-flash-btn')?.textContent ?? '').trim()));
+    check('LL-54-刷新', text === '灵感闪现 · 用完' && await page.locator('.llk-flash-btn').isDisabled(),
+      `刷新后按钮="${text}"、disabled=${await page.locator('.llk-flash-btn').isDisabled()}（flash 若没落盘会回到「灵感闪现」可用）`);
+  });
+
 });

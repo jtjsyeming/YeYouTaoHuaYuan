@@ -77,6 +77,15 @@ public sealed class LianliankanSnapshot
     [JsonPropertyName("hints")] public int? Hints { get; set; }
 
     /// <summary>
+    /// 剩余「灵感闪现」次数（《61》C-118）。<b>可空</b>：旧档没有这个字段，读出来是 <c>null</c> ⇒ 补满
+    /// （<c>FlashTotal</c>，现在是 1）。
+    /// <para><b>不升 <see cref="CurrentVersion"/></b>，与 <see cref="Hints"/> 的理由逐字相同
+    /// （《39》§4 拍板 4）：加一个可选字段是向后兼容的结构变化，升版本反而要把 <c>TryFrom</c> 的
+    /// "只认当前版本"改成白名单，以后每加一版都得回来改。</para>
+    /// </summary>
+    [JsonPropertyName("flash")] public int? Flash { get; set; }
+
+    /// <summary>
     /// 起表时刻（Unix 毫秒，UTC）。<b>可空</b>：旧档没有这个字段 ⇒ 读出来 <c>null</c> ⇒ 用
     /// <see cref="ElapsedSec"/> 折算（见 <see cref="LianliankanCore.StartedAtOf"/>）。
     /// <para><b>不升 <see cref="CurrentVersion"/></b>，同 <see cref="Hints"/> 的理由（《39》§4 拍板 4）：
@@ -191,6 +200,16 @@ public sealed class LianliankanCore
     /// <summary>每局提示次数（H-015）。</summary>
     public const int HintTotal = 3;
 
+    /// <summary>
+    /// 每局「灵感闪现」次数（《61》C-118）：<b>只有 1 次</b>，定位是"替你消一对"。
+    /// <para>与 <see cref="HintTotal"/> 是两种不同的帮助，别合并成一个数：提示是<b>指路</b>（点两格亮起来，
+    /// 玩家自己连），闪现是<b>代打</b>（替玩家点两下、真的消掉）。前者可以给多次，
+    /// 后者给多次就等于"一半的盘不用玩"。</para>
+    /// <para><b>为什么是常量而不是可配置</b>：次数会进按钮文案与规则第 4 行，
+    /// 两处都从它派生（<c>LlkCopy.HintButton</c> / <c>FlashButton</c>），改这里就够。</para>
+    /// </summary>
+    public const int FlashTotal = 1;
+
     private static readonly int[] Dr = { -1, 1, 0, 0 };
     private static readonly int[] Dc = { 0, 0, -1, 1 };
 
@@ -212,6 +231,9 @@ public sealed class LianliankanCore
 
     /// <summary>剩余提示次数（H-015，默认 <see cref="HintTotal"/>）。<b>只有 <see cref="UseHint"/> 能减</b>。</summary>
     public int HintsLeft { get; private set; } = HintTotal;
+
+    /// <summary>剩余「灵感闪现」次数（《61》C-118，默认 <see cref="FlashTotal"/>）。<b>只有 <see cref="UseFlash"/> 能减</b>。</summary>
+    public int FlashLeft { get; private set; } = FlashTotal;
 
     public bool IsCleared => RemainingCount == 0;
 
@@ -643,11 +665,17 @@ public sealed class LianliankanCore
     /// 所以"同一盘扫两次结果相同"（U6 钉住这条）。
     /// <para><paramref name="excludeIdx"/>：跳过<b>含该格</b>的对。玩家已选中一格时点提示，
     /// 若提示对含那一格，屏幕上会同时出现 <c>is-selected</c> 与 <c>is-hint</c>（两个 outline 抢同一属性）。</para>
+    /// <para><paramref name="preferBottom"/>（《61》C-118）：从<b>右下往左上</b>扫，首个命中即返回。
+    /// 连点「灵感闪现」时，正扫会让它永远从左上角开始啃（每次消掉全域最先找到的那对），
+    /// 玩家的感受是"它老在左上角帮我"；倒扫就是"从底部帮我"，且同样是确定性的。</para>
+    /// <para>⚠ <b>别改成"扫完取最后一个候选"</b>：那是 51k 次 <see cref="CanConnect"/>（每次一趟 0-1 BFS），
+    /// 320 格上一按就是几秒的卡顿。倒扫的代价与正扫完全相同。</para>
     /// </summary>
-    public (int R1, int C1, int R2, int C2)? FindHintPair(int? excludeIdx = null)
+    public (int R1, int C1, int R2, int C2)? FindHintPair(int? excludeIdx = null, bool preferBottom = false)
     {
-        for (var i = 0; i < CellCount; i++)
+        for (var step = 0; step < CellCount; step++)
         {
+            var i = preferBottom ? CellCount - 1 - step : step;
             if (_cells[i] <= 0) continue;                  // H-023 #7：提示不许高亮两枚黑块
             if (excludeIdx == i) continue;
 
@@ -671,6 +699,18 @@ public sealed class LianliankanCore
     {
         if (HintsLeft <= 0 || IsCleared) return false;
         HintsLeft--;
+        return true;
+    }
+
+    /// <summary>
+    /// 扣一次「灵感闪现」（《61》C-118）。<b>0 次或已通关一律返回 false 且不扣</b> —— 与 <see cref="UseHint"/> 同构。
+    /// <para>页面必须先 <see cref="FindHintPair"/> 找到对、再调这里：反过来会在"死局瞬间点闪现"白扣一次。
+    /// 那条纪律在 <c>UseHint</c> 上已经写过一遍，这里是第二个调用方，别当它不适用。</para>
+    /// </summary>
+    public bool UseFlash()
+    {
+        if (FlashLeft <= 0 || IsCleared) return false;
+        FlashLeft--;
         return true;
     }
 
@@ -765,6 +805,9 @@ public sealed class LianliankanCore
         Cells = (int[])_cells.Clone(),
         ElapsedSec = elapsedSec,
         Hints = HintsLeft,
+        // 《61》C-118：闪现次数与提示同款 —— 漏写这一行，刷新后按钮会"回满"（而 Hints 是对的，
+        // 于是症状看起来像"只有闪现没保存"，最容易怀疑到存储层去）。
+        Flash = FlashLeft,
         // D-42：起表时刻进快照。**没起表（startedAt is null）就写 null** ——
         // "打开页面还没点"这种档不该带一个起表时刻，否则刷新一下就把空等的时间算进成绩。
         StartedAtUnixMs = startedAt?.ToUnixTimeMilliseconds(),
@@ -833,6 +876,8 @@ public sealed class LianliankanCore
         core.RemainingCount = remaining;
         // 旧档没有 hints 字段 ⇒ 补满；坏值（负数 / 超过上限）夹回合法区间，不让它把按钮画成负数
         core.HintsLeft = Math.Clamp(s.Hints ?? HintTotal, 0, HintTotal);
+        // 同上（《61》C-118）：flash 缺席 ⇒ 补满 FlashTotal
+        core.FlashLeft = Math.Clamp(s.Flash ?? FlashTotal, 0, FlashTotal);
         return core;
     }
 

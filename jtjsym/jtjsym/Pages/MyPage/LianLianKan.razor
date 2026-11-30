@@ -30,6 +30,13 @@
         <button class="llk-hint-btn" type="button"
                 disabled="@HintDisabled"
                 @onclick="OnHintClicked">@LlkCopy.HintButton(game.HintsLeft)</button>
+        @* 《61》C-118：灵感闪现 —— 提示是"指路"，这个是"代打"（真的替你消一对）。
+           ⚠ 类名**不能复用 .llk-hint-btn**：e2e 的 `.llk-hint-btn` 是单元素选择器
+             （LL-15/19/43/53 都直接取它），加第二个同名元素会让 Playwright 的严格模式直接抛错。
+             样式用并列选择器共享（见 CSS 段），标记上保持两个独立类名。 *@
+        <button class="llk-flash-btn" type="button"
+                disabled="@FlashDisabled"
+                @onclick="OnFlashClicked">@LlkCopy.FlashButton(game.FlashLeft)</button>
         <p class="llk-stat llk-best">@(LlkCopy.BestLabel)：@(isBestLoaded ? FormatBest(best) : LlkCopy.NoRecord)</p>
         @* H-023：生肖月主题。**独立 span**，不挤进 .llk-elapsed / .llk-best —— 那两个节点被 e2e 的
            readElapsed / readBestText 取"第一个数字"，塞进去就把「狗月 · 十一月」读成用时（《54》同类事故）。
@@ -492,8 +499,11 @@
     }
 
     /* 提示按钮（H-015）：原生 button，按 .llk-stat 的字号对齐，1px 边框 + 圆角胶囊。
-       高度 18 + 1×2 + 1×2 = 22px ⇒ 状态行 18 → 22，这是本轮唯一的纵向预算增量。 */
-    .llk-hint-btn {
+       高度 18 + 1×2 + 1×2 = 22px ⇒ 状态行 18 → 22，这是本轮唯一的纵向预算增量。
+       《61》C-118：灵感闪现按钮与它**并列共享**这套样式（两个类名，一份规则）。
+       用并列选择器而不是给它再加一个 .llk-hint-btn 类 —— 后者会让 e2e 的单元素选择器撞严格模式。 */
+    .llk-hint-btn,
+    .llk-flash-btn {
         margin: 0;
         padding: 1px 10px;
         font-family: inherit;
@@ -506,7 +516,8 @@
         cursor: pointer;
     }
 
-    .llk-hint-btn:disabled {
+    .llk-hint-btn:disabled,
+    .llk-flash-btn:disabled {
         color: #9E9E9E;
         border-color: #DCD3C8;
         cursor: default;
@@ -785,6 +796,26 @@
     /// </summary>
     private bool HintDisabled => isRestoring || showRules || game.IsCleared || game.HintsLeft <= 0;
 
+
+    // ───────────────────── 灵感闪现（《61》C-118） ─────────────────────
+
+    /// <summary>
+    /// 闪现正在替玩家点格（两次 <see cref="OnCellClickedAsync"/> 之间）。
+    /// <para><b>必须存在</b>：两次调用之间有一次 <c>await</c>（SignalR 往返），玩家可以插一手 ——
+    /// 不锁的话第二击会落到"别的格"上（消错对），或者走异脸分支（白扣次数还画个抖动）。
+    /// 它同时要进 <see cref="OnCellClickedAsync"/> 的首行守卫，否则拦住的只是"闪现按钮"。</para>
+    /// </summary>
+    private bool isFlashing;
+
+    /// <summary>
+    /// 闪现按钮的禁用口径。比 <see cref="HintDisabled"/> 多三样：
+    /// <see cref="isFlashing"/>（自己跑的时候）、<see cref="isReshuffling"/>（盘面正在变）、
+    /// <see cref="isTimedOut"/>（超时后锁盘 —— 见批三，提示那边也要补这一条）。
+    /// </summary>
+    private bool FlashDisabled =>
+        isRestoring || isReshuffling || isFlashing || showRules || isTimedOut
+        || game.IsCleared || game.FlashLeft <= 0;
+
     // ───────────────────── 重排过渡（D-31） ─────────────────────
 
     /// <summary>重排动画阶段：0 = 无动画；1 = 旧盘淡出中；2 = 新盘淡入中。</summary>
@@ -957,6 +988,47 @@
 
         await SaveSessionAsync();                       // 次数要落盘：刷新后仍是扣过的值（LL-19）
         if (!disposed) StateHasChanged();
+    }
+
+    // ───────────────────────── 灵感闪现（《61》C-118） ─────────────────────────
+
+    /// <summary>
+    /// 灵感闪现：找到一对可连的同脸，<b>替玩家点两下</b>。
+    /// <para><b>不是"Core 加个 AutoRemovePair"</b>：<see cref="OnCellClickedAsync"/> 里已经含了全部副作用 ——
+    /// 画线、两格消除、<c>elapsedSec</c> 收口、通关分支（写 best + 删档）、超时分支、死局重排、存档。
+    /// 在 Core 里另写一条消除路径，最典型的漏法是"最后一对由闪现存掉"时不进通关分支 ——
+    /// 玩家把盘清空了却永远看不到胜利遮罩。</para>
+    /// </summary>
+    private async Task OnFlashClicked()
+    {
+        if (FlashDisabled) return;
+
+        // ★ 坑 1：先清选中。玩家很可能已经选中一格 —— 不清的话第一击会走"异脸/消除"分支，
+        //   闪现就变成"替你点了两下"（可能还顺手消掉他本来不想消的那对）。
+        selectedIdx = -1;
+
+        // 行序与 HasAnyPair 一致，但**从右下往左上**扫：连按两次不会一路啃左上角（见 FindHintPair）。
+        var pair = game.FindHintPair(null, preferBottom: true);
+        if (pair is null) return;                       // 盘上无可连对（理论上死局会自动重排，兜底）
+
+        // ★ 坑 4：确认找到对**之后**才扣次数（与 UseHint 同构）。反过来会在"死局瞬间点闪现"白扣一次。
+        if (!game.UseFlash()) return;
+
+        var a = pair.Value.R1 * LianliankanCore.Cols + pair.Value.C1;
+        var b = pair.Value.R2 * LianliankanCore.Cols + pair.Value.C2;
+
+        isFlashing = true;
+        try
+        {
+            // ⚠ 调 Core 那一半（不经闸）：isFlashing 此刻为 true，走 OnCellClickedAsync 会被自己吞掉。
+            await ClickCellCoreAsync(a);                // 第一击：选中（也负责起表）
+            await ClickCellCoreAsync(b);                // 第二击：画线 + 消除 + 存档 + 通关/超时/重排
+        }
+        finally
+        {
+            isFlashing = false;
+            if (!disposed) StateHasChanged();           // 次数用光后按钮要变禁用
+        }
     }
 
     // ───────────────────────── 连接线（H-015） ─────────────────────────
@@ -1306,6 +1378,13 @@
         game.Remove(i / LianliankanCore.Cols, i % LianliankanCore.Cols);
     }
 
+    /// <summary>
+    /// 格子点击的<b>唯一入口</b>（UI 走这里）：先过闸，再把活交给 <see cref="ClickCellCoreAsync"/>。
+    /// <para>拆成两半是为了「灵感闪现」：它要调<b>同一套</b>副作用，但必须绕开自己的闸。
+    /// 把两次内部调用直接写成 <c>await OnCellClickedAsync(...)</c> 是不行的 ——
+    /// <see cref="isFlashing"/> 在这一刻已经是 <c>true</c>，首行守卫会把闪现自己的两击一起吞掉，
+    /// 症状是"点了没反应"（而且很难看出是闸写串了）。</para>
+    /// </summary>
     private async Task OnCellClickedAsync(int idx)
     {
         // isReshuffling：动画 470ms 内的输入一律"吞"掉，不排队 —— 死局瞬间玩家没有有效操作可丢，
@@ -1313,8 +1392,17 @@
         // reduced-motion 时这条自动失效（isReshuffling 从 true 到 false 之间没有 await 让出，从未被渲染）。
         // isTimedOut（H-020）：锁盘。**必须在这里**，不能只靠遮罩挡点击 —— 遮罩只盖 .llk-board-wrap，
         //   而棋盘恰好在 wrap 里（这条与提示按钮的禁用口径同源）。
-        if (isRestoring || isReshuffling || showRules || game.IsCleared || isTimedOut) return;
+        // isFlashing（《61》C-118）：闪现替玩家点两下，中间那次 SignalR 往返不锁就会被玩家插一手 ——
+        //   不锁的话第二击会落到"别的格"上（消错对），或者走异脸分支（白扣次数还画个抖动）。
+        if (isRestoring || isReshuffling || isFlashing || showRules || game.IsCleared || isTimedOut) return;
 
+        await ClickCellCoreAsync(idx);
+    }
+
+    /// <summary>格子点击的<b>副作用本体</b>：选中 / 异脸反馈 / 画线消除 / 结算 / 存档 / 死局重排。
+    /// 只由 <see cref="OnCellClickedAsync"/> 与 <see cref="OnFlashClicked"/> 调用，自己不过闸。</summary>
+    private async Task ClickCellCoreAsync(int idx)
+    {
         var face = game.Cells[idx];
         if (face <= 0) return;                          // 空格 / 黑块：不参与选中
 

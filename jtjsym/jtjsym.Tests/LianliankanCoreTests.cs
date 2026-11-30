@@ -1058,4 +1058,61 @@ public class LianliankanCoreTests
             Assert.False(core.IsCleared);
         }
     }
+
+    // ─────────────── 灵感闪现（《61》C-118，U18-1） ───────────────
+    //
+    // 编号是 **U18** 不是文档写的 U17：《61》§5.3 落笔时 U17 还没被 H-023 的黑块用例占用
+    // （U17-1~5 于 C-110 已落），照抄会撞号。
+
+    /// <summary>
+    /// U18-1：「灵感闪现」的四个口。
+    /// <para>① <c>FlashTotal</c> ≥ 1 —— 0 次等于这个功能没上线，而按钮永远禁用、谁也不会发现；</para>
+    /// <para>② 用光后返回 <c>false</c> 且<b>不扣成负数</b>（负数会让按钮文案与禁用判断同时失去意义）；</para>
+    /// <para>③ 已通关时返回 <c>false</c> 且不扣 —— 页面靠 <c>game.IsCleared</c> 禁用按钮，
+    /// 但 Core 是 public 的，别指望每个调用方都拦；</para>
+    /// <para>④ 快照往返：漏写 <c>Flash = FlashLeft</c> 的症状是"刷新后闪现回满"，
+    /// 而提示次数（<c>Hints</c>）是对的 —— 看起来像"存储层只坏了这一个字段"。
+    /// 老档（没有 <c>flash</c> 键）必须补满，不能读成 0（那会把老玩家的闪现白送掉）。</para>
+    /// </summary>
+    [Fact]
+    public void U18_1_Flash_DecrementsOnlyWithChargeAndRoundTrips()
+    {
+        Assert.True(LianliankanCore.FlashTotal >= 1);
+
+        var core = LianliankanCore.NewDaily(Today);
+        Assert.Equal(LianliankanCore.FlashTotal, core.FlashLeft);
+
+        for (var i = 0; i < LianliankanCore.FlashTotal; i++)
+        {
+            Assert.True(core.UseFlash());
+        }
+
+        Assert.Equal(0, core.FlashLeft);
+        Assert.False(core.UseFlash());                 // 用光之后再点
+        Assert.Equal(0, core.FlashLeft);               // 不许扣成 -1
+
+        // 快照往返：0 次要落盘、要读回来
+        var snap = core.ToSnapshot(9);
+        Assert.Equal(0, snap.Flash);
+        var back = LianliankanCore.TryFrom(snap, Today);
+        Assert.NotNull(back);
+        Assert.Equal(0, back!.FlashLeft);
+
+        // 老档（flash 键缺席）⇒ 补满
+        var legacy = core.ToSnapshot(9);
+        legacy.Flash = null;
+        var revived = LianliankanCore.TryFrom(legacy, Today);
+        Assert.NotNull(revived);
+        Assert.Equal(LianliankanCore.FlashTotal, revived!.FlashLeft);
+
+        // 通关态：不扣、返回 false
+        var cleared = LianliankanCore.NewDaily(Today);
+        for (var i = 0; i < LianliankanCore.CellCount; i++)
+        {
+            if (cleared.Cells[i] > 0) cleared.Remove(i / LianliankanCore.Cols, i % LianliankanCore.Cols);
+        }
+        Assert.True(cleared.IsCleared);
+        Assert.False(cleared.UseFlash());
+        Assert.Equal(LianliankanCore.FlashTotal, cleared.FlashLeft);
+    }
 }
