@@ -872,7 +872,7 @@ test.describe('LL 连连看', () => {
       `两格=${after[idx(1, 1)]}/${after[idx(1, 3)]}（应都还在）`);
   });
 
-  test('LL-19 提示三次：3→2→1→0、每次恰两格同脸 is-hint、0 后禁用、刷新仍 0', async ({ page }) => {
+  test('LL-19 提示五次：5→4→3→2→1→0、每次恰两格同脸 is-hint、0 后禁用、刷新仍 0', async ({ page }) => {
     await openLlk(page);
     await seedSession(page, {
       cells: cellsWith([[idx(0, 0), 1], [idx(0, 1), 1], [idx(7, 4), 2], [idx(7, 5), 2]]),
@@ -882,9 +882,10 @@ test.describe('LL 连连看', () => {
     const hintText = () =>
       page.evaluate(() => (document.querySelector('.llk-hint-btn')?.textContent ?? '').trim());
 
-    check('LL-19-初值', (await hintText()) === '提示 3', `按钮="${await hintText()}"（应「提示 3」）`);
+    // 《61》C-119：HintTotal 3 → 5（降量后每张脸只有 4~6 张，"卡住"更常见，而提示是指路不是代打）
+    check('LL-19-初值', (await hintText()) === '提示 5', `按钮="${await hintText()}"（应「提示 5」）`);
 
-    for (const left of [2, 1, 0]) {
+    for (const left of [4, 3, 2, 1, 0]) {
       await page.locator('.llk-hint-btn').click();
       await expect.poll(hintText, { timeout: 4000 }).toBe(`提示 ${left}`);
 
@@ -902,7 +903,7 @@ test.describe('LL 连连看', () => {
     await page.waitForFunction(() => !!window.Blazor, null, { timeout: 15000 }).catch(() => {});
     await sleep(1400);
     check('LL-19-持久', (await hintText()) === '提示 0',
-      `刷新后按钮="${await hintText()}"（应「提示 0」；hints 若没落盘会回到 3）`);
+      `刷新后按钮="${await hintText()}"（应「提示 0」；hints 若没落盘会回到 5）`);
     check('LL-19-持久禁用', await page.locator('.llk-hint-btn').isDisabled(), '刷新后仍应 disabled');
   });
 
@@ -1618,8 +1619,19 @@ test.describe('关卡日历与服务端榜单（H-018）', () => {
       `槽位=${g.slots}（日期格 ${g.cells} + 空白 ${g.blanks}）`);
     check('LL-38-星期行', g.week === '一二三四五六日', `星期行="${g.week}"`);
     check('LL-38-月份标题', g.title === `${Y}年${M}月`, `标题="${g.title}"（应 ${Y}年${M}月，首屏落在当前月）`);
-    check('LL-38-未来格禁用', g.future.length > 0 && g.future.every(Boolean),
-      `未来格 ${g.future.length} 个，其中可点的 ${g.future.filter(v => !v).length} 个`);
+    // ⚠ 未来格**会合法地一个都没有**：当月最后一天跑测时 `data-issue > today` 恒为空。
+    //   2026-11-30（本月最后一天）实测 `future.length === 0` ⇒ 原来的 `length > 0 && …` 直接红。
+    //   这是日期依赖，不是产品缺陷。判据改成两条互补的：
+    //     ① 有未来格 ⇒ 全部必须禁用（主判据）；
+    //     ② 没有未来格 ⇒ 今天必须真的是本月最后一天（否则说明"日历根本不渲染未来格"，那也是缺陷）。
+    const lastDay = new Date(Date.UTC(Y, M, 0)).getUTCDate();
+    if (g.future.length === 0) {
+      check('LL-38-月末无未来格', TODAY % 100 === lastDay,
+        `未来格 0 个，而今天是 ${TODAY % 100} 号、本月最后一天是 ${lastDay} 号 —— 本月本该有 ${lastDay - (TODAY % 100)} 个未来格`);
+    } else {
+      check('LL-38-未来格禁用', g.future.every(v => v === true),
+        `未来格 ${g.future.length} 个，其中可点的 ${g.future.filter(v => !v).length} 个`);
+    }
     check('LL-38-历史格可点', g.past.every(v => !v), `历史/今天共 ${g.past.length} 个，禁用的 ${g.past.filter(Boolean).length} 个`);
     // 三级状态的第一级：无人通关 = 第 2 行「—」、第 3 行留空（不是「神秘嘉宾」—— 那是"通关未留名"）
     check('LL-38-无纪录两行', g.freeIssue > 0 && g.freeSec === '—' && g.freeThird === '',
@@ -2423,4 +2435,28 @@ test.describe('生肖月主题（H-023）', () => {
       `刷新后按钮="${text}"、disabled=${await page.locator('.llk-flash-btn').isDisabled()}（flash 若没落盘会回到「灵感闪现」可用）`);
   });
 
+  test('LL-55 超时后两种辅助都禁用（《61》C-119 / P-167：提示按钮漏判 isTimedOut）', async ({ page }) => {
+    await openLlk(page);
+    // 与 LL-43 同一套注入：**必须带 startedAtMs**，光传 elapsedSec 只会被折算成"现在刚起表"
+    const payload = JSON.stringify({
+      v: 1,
+      issue: todayIssue(),
+      cells: cellsWith([[idx(0, 0), 1], [idx(0, 1), 1], [idx(7, 4), 2], [idx(7, 5), 2]]),
+      elapsedSec: 501,
+      startedAtMs: Date.now() - 501_000,
+    });
+    await page.evaluate(([k, v]) => sessionStorage.setItem(k, v), [SK, payload]);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.Blazor, null, { timeout: 15000 }).catch(() => {});
+    await expect.poll(() => page.locator('.llk-timeout').count(), { timeout: 8000 }).toBe(1);
+
+    // P-167：遮罩只盖 .llk-board-wrap，状态行在遮罩**外面** ⇒ 按钮必须自己 disabled，
+    // 否则超时后还能在冻结的盘面上点出高亮，并且白扣一次次数。
+    check('LL-55-提示禁用', await page.locator('.llk-hint-btn').isDisabled(),
+      '超时后「提示」必须禁用（HintDisabled 漏了 isTimedOut 时这条红）');
+    check('LL-55-闪现禁用', await page.locator('.llk-flash-btn').isDisabled(), '超时后「灵感闪现」必须禁用');
+
+    const hintText = ((await page.textContent('.llk-hint-btn').catch(() => '')) || '').trim();
+    check('LL-55-次数未动', hintText === '提示 5', `超时后按钮="${hintText}"（应「提示 5」：禁用不等于点掉一次）`);
+  });
 });

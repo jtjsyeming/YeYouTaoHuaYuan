@@ -197,8 +197,14 @@ public sealed class LianliankanCore
     /// <summary>最多允许的拐弯数（经典连连看：≤2 拐）。<b>public</b>：页面要用它按 <c>Turns</c> 分流（H-015）。</summary>
     public const int TurnLimit = 2;
 
-    /// <summary>每局提示次数（H-015）。</summary>
-    public const int HintTotal = 3;
+    /// <summary>
+    /// 每局提示次数（H-015；《61》C-119 从 3 提到 <b>5</b>）。
+    /// <para>提的理由不是"玩家抱怨"，而是<b>盘面变了两次</b>：v2.7 的 320 格与 v2.8 的降量都让
+    /// "一眼看不出可连对"成为常态（每张脸 4~6 张、铺在 20×16 的点阵上）。3 次提示在 64 对的新盘上
+    /// 撑不到半局，而提示是<b>指路</b>不是代打 —— 多给几次不会让人少玩，只会让人少卡住。</para>
+    /// <para>⚠ 改这个数要连带改 <c>LlkCopy.RuleHints</c>（它是插值、会自动跟）与 <c>LL-19</c>（写死了 '提示 5'）。</para>
+    /// </summary>
+    public const int HintTotal = 5;
 
     /// <summary>
     /// 每局「灵感闪现」次数（《61》C-118）：<b>只有 1 次</b>，定位是"替你消一对"。

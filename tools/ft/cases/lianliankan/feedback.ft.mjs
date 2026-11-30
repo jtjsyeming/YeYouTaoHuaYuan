@@ -1,8 +1,20 @@
-// C-66（D-30）点错有反馈；C-67（H-015）每局三次提示。
-// 判据来源：2026-11-14 交互探针（反馈单行带角色名、提示 3→2→1→0 且高亮一对）。
+// C-66（D-30）点错有反馈；C-67（H-015）每局提示次数（《61》C-119 从 3 提到 5）。
+// 判据来源：2026-11-14 交互探针（反馈单行带角色名、提示 N→…→0 且高亮一对）。
 import { ft } from '../../runner/index.mjs';
 import { fresh, openWithStorage, waitStable } from '../../runner/browser.mjs';
 import { LLK_SEEN } from '../../fixtures/llk.mjs';
+import { readSrc } from '../../runner/static.mjs';
+
+/**
+ * 每局提示次数 —— **从 C# 常量读，不写第二份**。
+ * <p>这条用例原来把 3 硬写在 4 处（循环上界 / 期望值 / 期望序列 / 长度），
+ * 《57》《61》各调过一次次数，每调一次就要回来改 4 行；漏一处的样子是"序列长度对不上"，
+ * 而它看起来像产品把次数改错了。次数是 `LianliankanCore.HintTotal` 一个常量的事，读它即可。</p>
+ */
+const hintTotal = () => {
+  const m = /public const int HintTotal = (\d+);/.exec(readSrc('jtjsym/jtjsym/Services/LianliankanCore.cs'));
+  return m ? Number(m[1]) : NaN;
+};
 
 // ⚠ v2.7（H-023）起必须按 `data-face` 过滤：320 个格位里只有 128~130 格有方块，
 //   其余是空位与黑块 —— **都没有 data-face**，也不可点（空位带 `.is-gone`，点它 30s 超时）。
@@ -47,14 +59,15 @@ ft('FT-72', 'lianliankan', '点错不同图案_反馈槽_只出一行且带角�
 ft('FT-73', 'lianliankan', '提示按钮_每局次数_用尽后禁用并高亮一对', async (browser, ctx) => {
   const { ctx: bctx, page, errs } = await fresh(browser);
   try {
+    const total = hintTotal();
     await openWithStorage(page, ctx.base, '/lianliankan', LLK_SEEN, 900);
     const seq = [];
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < total; k++) {
       const btn = page.locator('.llk-hint-btn');
       if (!await btn.isEnabled()) break;
-      const expected = 2 - k;
+      const expected = total - 1 - k;
       await btn.click();
-      // 无效锚点反例：轮询「提示 [0-2]」会在第 2 击后立刻命中上一击留下的「提示 2」。
+      // 无效锚点反例：轮询「提示 [0-N]」会在第 2 击后立刻命中上一击留下的旧值。
       // 必须锚定「本次点击后应当出现的新值」，用带参 waitForFunction 等它。
       let waited = true;
       try {
@@ -72,13 +85,14 @@ ft('FT-73', 'lianliankan', '提示按钮_每局次数_用尽后禁用并高亮�
       disabled: document.querySelector('.llk-hint-btn')?.disabled ?? null,
       hintCells: document.querySelectorAll('.is-hint').length,
     }));
-    const pass = seq.length === 3 && seq.every(x => x.waited)
-      && seq.map(x => x.text).join(',') === '提示 2,提示 1,提示 0'
+    const wantSeq = Array.from({ length: total }, (_, k) => '提示 ' + (total - 1 - k)).join(',');
+    const pass = total > 0 && seq.length === total && seq.every(x => x.waited)
+      && seq.map(x => x.text).join(',') === wantSeq
       && final.disabled === true && final.hintCells === 2 && errs.length === 0;
     return {
       pass,
-      expect: '提示次数从 3 递减到 0，第三次后按钮禁用，且每次恰好高亮一对可连的格',
-      actual: { seq, final, errors: errs.slice(0, 3) },
+      expect: `提示次数从 ${total} 递减到 0，第 ${total} 次后按钮禁用，且每次恰好高亮一对可连的格`,
+      actual: { hintTotal: total, seq, final, errors: errs.slice(0, 3) },
     };
   } finally { await bctx.close(); }
 });

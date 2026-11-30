@@ -90,8 +90,17 @@ public static class LlkCopy
     /// <summary>第 3 行：③ 层的画法（虚线已成为视觉语法的一部分，文案不跟着说会和画面打架）。</summary>
     public const string RuleHintLine = "· 连不上会画出虚线，并高亮拐弯处";
 
-    /// <summary>第 4 行：提示次数。</summary>
-    public const string RuleHints = "· 卡住了点「提示」，每局三次";
+    /// <summary>
+    /// 第 4 行：两种辅助（H-015 / 《61》C-118）。<b>一行说两件事，绝不加第 7 行</b> ——
+    /// <c>LL-15</c> 与 <c>LL-51</c> 都断 <c>.llk-rules-line</c> 的数量是 6，加行立刻红。
+    /// <para>次数从 Core 派生（<see cref="LianliankanCore.HintTotal"/> / <see cref="LianliankanCore.FlashTotal"/>），
+    /// 不在这里写死 "3"/"1"：改次数时按钮文案（<see cref="HintButton"/> / <see cref="FlashButton"/>）
+    /// 与这句话必须同源，否则会出现"按钮写 5、规则写三次"（H-020 的 300/180 事故同型）。</para>
+    /// <para>320 下这条会折成两行（约 37 字，单行容量约 20 字）：遮罩内容 229 → 247，仍远小于 wrap 的 364，
+    /// 不会顶出滚动。<b>折行不影响判据</b> —— 断的是 DOM 节点数，不是视觉行数。</para>
+    /// </summary>
+    public static string RuleHints =>
+        $"· 卡住了点「提示」（{LianliankanCore.HintTotal} 次）或「灵感闪现」（{LianliankanCore.FlashTotal} 次，替你消一对）";
 
     /// <summary>
     /// 第 5 行：限时（H-020）。<b>秒数从 Core 取</b>，不在这里写 300 ——

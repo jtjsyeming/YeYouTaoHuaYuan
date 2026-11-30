@@ -793,9 +793,14 @@
     /// 提示按钮的禁用口径。
     /// <para>遮罩期也必须禁用：遮罩只盖 <c>.llk-board-wrap</c>，状态行在它上方仍可点 ——
     /// 否则遮罩期间点提示会起表 + 白扣一次，而高亮被遮住根本看不见。</para>
+    /// <para><b><see cref="isTimedOut"/> 是《61》C-119 补的（P-167）</b>：H-020 给棋盘加了 <c>isTimedOut</c>
+    /// 锁盘、给遮罩加了 <c>inset:0</c>，但<b>漏了这个按钮</b> —— 遮罩只盖 <c>.llk-board-wrap</c>，
+    /// 提示按钮在遮罩外面。超时后点它会在<b>冻结的盘面</b>上高亮一对（<c>ShowHintPulseAsync</c> 照跑），
+    /// 还会白扣一次次数。一行的事，但它是真 bug：玩家看到"游戏结束了还能量提示"。</para>
     /// </summary>
-    private bool HintDisabled => isRestoring || showRules || game.IsCleared || game.HintsLeft <= 0;
-
+    private bool HintDisabled =>
+        isRestoring || isFlashing || showRules || isTimedOut
+        || game.IsCleared || game.HintsLeft <= 0;
 
     // ───────────────────── 灵感闪现（《61》C-118） ─────────────────────
 

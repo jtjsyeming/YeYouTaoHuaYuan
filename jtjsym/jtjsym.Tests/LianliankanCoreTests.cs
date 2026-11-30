@@ -755,9 +755,12 @@ public class LianliankanCoreTests
             Hints = hints,
         };
 
-        Assert.Equal(3, LianliankanCore.TryFrom(With(null), Today)!.HintsLeft);      // 旧档：补满
+        // ⚠ 《61》§1.4 说"本文件全用 HintTotal 派生、不用改"——**这两行不是**（写死了 3）。
+        //   提示次数 3 → 5 之后它们当场红。改成从常量派生：以后调次数不必再回来改这两行。
+        var total = LianliankanCore.HintTotal;
+        Assert.Equal(total, LianliankanCore.TryFrom(With(null), Today)!.HintsLeft);   // 旧档：补满
         Assert.Equal(1, LianliankanCore.TryFrom(With(1), Today)!.HintsLeft);
-        Assert.Equal(3, LianliankanCore.TryFrom(With(9), Today)!.HintsLeft);         // 上界夹回
+        Assert.Equal(total, LianliankanCore.TryFrom(With(total + 6), Today)!.HintsLeft);  // 上界夹回
         Assert.Equal(0, LianliankanCore.TryFrom(With(-2), Today)!.HintsLeft);        // 下界夹回
 
         var core = LianliankanCore.TryFrom(With(2), Today)!;
