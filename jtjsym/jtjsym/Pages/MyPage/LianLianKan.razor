@@ -272,11 +272,13 @@
     }
 
     /* 棋盘尺寸零 vw 算术（《36》v2.1 §3.1）：轨道等分 ⇒ 格宽 = min(容器宽/16, 24px)，
-       max-width 封顶后桌面上最多 384px 宽（格 20px），375 屏约 17px、320 屏约 13px。
+       基础档封顶 384px ⇒ 格 20.25px（= (384 − 15 条 gap × 4) / 16），375 屏约 17px、320 屏约 13px。
+       桌面另有**三档放大**（《62》H-024 / C-120）：572 / 636 / 700 ⇒ 格 32 / 36 / 40。
+       档值全取 `16n + 60`（15 条 4px gap 合计 60）⇒ 每档格宽都是**整数**（这条原则才成立）。
        不写 min(32px, (100vw − 侧栏)/16) —— 那个公式把 250px 侧栏算成了可用宽（《34》实测溢出 14~115px）。
        ⚠ H-023：列数 6 → 16。**只改这一处**：gap / max-width / 轨道等分方式全部沿用。
          16 列的直接后果是格宽只有 8×6 时代的 1/3（《57》v2.7 §5.1），这是盘面比例换来的，
-         不是缺陷；可辨认性由"每月一张点阵 + 状态行文字"兜底。 */
+         不是缺陷；可辨认性由"每月一张点阵 + 状态行文字"兜底，大屏上由三档放大补（《62》）。 */
     .llk-board {
         /* H-015：连接线 SVG 以棋盘为原点。不加 relative 会挂到 .llk-board-wrap 上，
            而棋盘在 wrap 里是 margin:0 auto 居中的 —— 两套坐标差一个横向偏移，线会整条跑偏。 */
@@ -386,7 +388,8 @@
         background: #F3ECE1;                    /* 固定米纸底，与 .llk-cell 的 background-color 同值 */
         color: #2B2B2B;                         /* 固定深字：12.07:1 */
         border-left: 2px solid var(--fc, #8C8F96);
-        font-size: min(11px, 62%);              /* 62% 相对格子宽度 ⇒ 320 屏约 9px、桌面 12px */
+        font-size: min(11px, 62%);              /* 62% 是相对**父字号**（16px）⇒ 恒 9.92px，与格宽无关；
+                                                   桌面三档按档给 px（14/16/18），见文件末《62》H-024 段 */
         line-height: 1.05;
         pointer-events: none;                   /* 点击仍落在格子上 */
     }
@@ -674,6 +677,34 @@
         .llk-board {
             gap: 4px;
         }
+    }
+
+    /* ── 桌面分档放大（《62》H-024 / C-120）────────────────────────────────
+       棋盘是 16:20 的竖长方形（每格 1:1），所以**能放大的上限由纵向预算决定、不是横向**。
+       纵向占用 = 棋盘顶 106.4 + 棋盘高；再留一行提示（.session-tip 实测 20px）+ 缓冲 17.6px
+       ⇒ **门槛 = 棋盘底 + 37.6px**，取整得 860 / 940 / 1040。
+       门槛跟的是"棋盘底 vs 视口高"，不是屏幕尺寸标签 —— 1080p 全屏（客户区 1080）吃到大屏档，
+       而 1080p 在 Windows 125% 缩放下客户区只有 1536×864，仍够桌面档（864 ≥ 860）。
+       `min-width` 不防溢出（`min(100%, …)` 已经兜住横向），只防"棋盘贴着容器边"：
+       960 起左右各留 16px 以上。
+       ⚠ 条件与上面紧凑档互斥（那条是 max-width:400 / max-height:620），两者不会打架。
+       ⚠ 字牌字号**必须写全四段选择器**：单写 `.llk-face-fb` 会被基础档 `0,3,1` 的规则压回去；
+          而且 font-size 的百分比是相对父字号（见基础档那条注释），跟格宽毫无关系 ——
+          不按档给 px，棋盘放大一倍字牌也一个像素不动，而无图模式下字牌就是唯一的"图标"。
+       ⚠ 档值一改，`tests/lianliankan.spec.mjs` 的 LL-56~59 与《测试文档-全量测试用例》§11.4 必须同步。 */
+    @@media (min-width: 960px) and (min-height: 860px) {
+        .llk-board { max-width: min(100%, 572px); }                    /* 格 32 = (572−60)/16 */
+        .llk-board.llk-no-sprite .llk-cell .llk-face-fb { font-size: 14px; }
+    }
+
+    @@media (min-width: 1040px) and (min-height: 940px) {
+        .llk-board { max-width: min(100%, 636px); }                    /* 格 36 */
+        .llk-board.llk-no-sprite .llk-cell .llk-face-fb { font-size: 16px; }
+    }
+
+    @@media (min-width: 1440px) and (min-height: 1040px) {
+        .llk-board { max-width: min(100%, 700px); }                    /* 格 40 */
+        .llk-board.llk-no-sprite .llk-cell .llk-face-fb { font-size: 18px; }
     }
 </style>
 
