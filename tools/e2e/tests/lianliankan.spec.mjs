@@ -2460,3 +2460,124 @@ test.describe('生肖月主题（H-023）', () => {
     check('LL-55-次数未动', hintText === '提示 5', `超时后按钮="${hintText}"（应「提示 5」：禁用不等于点掉一次）`);
   });
 });
+
+// ───── H-024 / C-120：桌面分档放大（572 / 636 / 700） ─────
+//
+// 判据纪律：
+//   ① 视口一律用 **page.setViewportSize**，不要 test.use —— 后者作用于整个文件，
+//      默认 1400×1000 一改，55 条既有用例全部换档（而它们恰好是"中桌面档 636 也照样绿"的证据）。
+//   ② 三条档值都取 `16n + 60`（15 条 4px gap 合计 60）⇒ 格宽必为整数 32/36/40。
+//      容差 ±0.5 是给 border 与子像素舍入留的，不是给"档位写错"留的。
+//   ③ **门槛的必要性必须自己造**（LL-58）：放大后真正会红的是"整页滚动"，
+//      不是"坐标用例失准"—— llkline.js 从 D-38 起逐格实测中心，放大多少都准。
+test.describe('桌面分档放大（H-024 / C-120）', () => {
+  /** 棋盘宽高 + 一个**真实方块**的格宽 + 整页滚动量（横向也要）。 */
+  const metrics = page => page.evaluate(() => {
+    const b = document.querySelector('.llk-board');
+    // ⚠ 必须挑 data-face 的格：空格走 .is-gone（transform: scale(.6)）⇒ getBoundingClientRect
+    //   只有真格宽的 60%，拿它当"格宽"会得到 12.15 这种数，然后一路怀疑媒体查询没生效。
+    const c = document.querySelector('.llk-cell[data-face]');
+    const de = document.documentElement;
+    const r = b.getBoundingClientRect();
+    return {
+      w: +r.width.toFixed(2),
+      h: +r.height.toFixed(2),
+      cell: c ? +c.getBoundingClientRect().width.toFixed(2) : -1,
+      scrollH: de.scrollHeight, clientH: de.clientHeight,
+      scrollW: de.scrollWidth, clientW: de.clientWidth,
+    };
+  });
+
+  /** 无图模式下字牌的实测字号 —— 守《62》§5 那条"百分比相对父字号"的坑。 */
+  const fallbackFont = page => page.evaluate(() => {
+    const b = document.querySelector('.llk-board');
+    b.classList.add('llk-no-sprite');
+    const fs = getComputedStyle(document.querySelector('.llk-cell .llk-face-fb')).fontSize;
+    b.classList.remove('llk-no-sprite');
+    return fs;
+  });
+
+  test('LL-56 桌面档 1440×900：棋盘 572 / 格 32，且放大后点击链路仍通（H-024）', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openLlk(page);
+    // 4 块盘（2 对）：既能测"点一对真能消"，又不会消完通关（通关遮罩会盖住状态行）
+    await seedSession(page, {
+      cells: cellsWith([[idx(0, 0), 1], [idx(0, 1), 1], [idx(10, 0), 2], [idx(10, 1), 2]]),
+      elapsed: 7,
+    });
+
+    // 成对闸前置（与 LL-53 同一条纪律）：块数 4 且两格同脸，才说明档真的生效了。
+    // ⚠ **别用 elapsed 等值判**：seedSession 自带 sleep(1100)，tick 早把 7 推成 8 —— 这就是
+    //   全文件其它用例都只断言"块数/脸"、不断言准确用时的原因（LL-09 断的是差值不是定值）。
+    const before = await readCells(page);
+    const beforeCount = before.filter(v => v > 0).length;
+    check('LL-56-造盘', beforeCount === 4 && before[idx(0, 0)] === 1 && before[idx(0, 1)] === 1,
+      `块数 ${beforeCount}、row0 两格=${before[idx(0, 0)]}/${before[idx(0, 1)]}（应 4、1/1；不等于说明档被成对闸丢弃）`);
+
+    const m = await metrics(page);
+    check('LL-56-棋盘宽', Math.abs(m.w - 572) <= 2, `棋盘宽 ${m.w}（应 572 ± 2）`);
+    check('LL-56-格宽', Math.abs(m.cell - 32) <= 0.5, `格宽 ${m.cell}（应 32 ± 0.5；20.25 说明没进桌面档）`);
+    check('LL-56-不溢出', m.scrollH <= m.clientH + 1 && m.scrollW <= m.clientW + 1,
+      `纵向 ${m.scrollH}/${m.clientH}、横向 ${m.scrollW}/${m.clientW}`);
+
+    // 《62》§5：字牌字号必须跟档走。媒体查询里若只写单类 `.llk-face-fb`，
+    // 会被基础档 `0,3,1` 的规则压回去 ⇒ 这里读到 9.92px。
+    const fs = await fallbackFont(page);
+    check('LL-56-字牌字号', fs === '14px', `字牌字号 ${fs}（应 14px；9.92px = 媒体查询里的选择器没写全四段）`);
+
+    await clickCell(page, idx(0, 0));    await clickCell(page, idx(0, 1));
+    await expect.poll(async () => (await readCells(page)).filter(v => v > 0).length, { timeout: 8000 }).toBe(2);
+    const after = (await readCells(page)).filter(v => v > 0).length;
+    check('LL-56-点击链路', after === 2,
+      `块数 ${beforeCount} → ${after}（应 2；点了没反应说明放大后命中区或坐标链路断了）`);
+  });
+
+  test('LL-57 矮桌面 1366×768：回落基础档 384 / 格 20.25，一格未变（门槛生效）', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await openLlk(page);
+    const m = await metrics(page);
+    // 768 < 860 ⇒ 三档全不命中。这正是"门槛按棋盘底算、不按屏幕尺寸标签算"的证据：
+    // 1366 宽足够放 572，但纵向装不下（572 的棋盘底 822.4 > 768）。
+    check('LL-57-棋盘宽', Math.abs(m.w - 384) <= 2, `棋盘宽 ${m.w}（应 384 ± 2 —— 768 < 860 门槛，必须回落）`);
+    check('LL-57-格宽', Math.abs(m.cell - 20.25) <= 0.5, `格宽 ${m.cell}（应 20.25 ± 0.5）`);
+    check('LL-57-不溢出', m.scrollH <= m.clientH + 1 && m.scrollW <= m.clientW + 1,
+      `纵向 ${m.scrollH}/${m.clientH}、横向 ${m.scrollW}/${m.clientW}`);
+    check('LL-57-字牌字号', (await fallbackFont(page)) === '9.92px',
+      `基础档字牌字号应维持 9.92px（百分比相对父字号，与格宽无关）`);
+  });
+
+  test('LL-58 1280×720：基础档不溢出，强设 572 必溢出 ≥100px（门槛必要性）', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openLlk(page);
+    const m = await metrics(page);
+    check('LL-58-基础档', Math.abs(m.w - 384) <= 2, `棋盘宽 ${m.w}（应 384 ± 2）`);
+    check('LL-58-基础档不溢出', m.scrollH <= m.clientH + 1, `纵向 ${m.scrollH}/${m.clientH}`);
+
+    // 反证（《62》§6.2 的常驻版）：把封顶值强设成桌面档。
+    // 门槛若被删掉（只剩 min-width），真实用户在 1280×720 上看到的就是这 133px 溢出 ——
+    // 而"坐标用例会红"那条推演是错的：连线是逐格实测的，放大后照样准。
+    const forced = await page.evaluate(() => {
+      const b = document.querySelector('.llk-board');
+      const de = document.documentElement;
+      b.style.maxWidth = '572px';
+      const over = de.scrollHeight - de.clientHeight;
+      b.style.maxWidth = '';
+      return over;
+    });
+    check('LL-58-门槛必要性', forced >= 100,
+      `强设 572 后纵向溢出 ${forced}px（应 ≥100；为 0 说明这个视口本来就装得下，判据失去意义）`);
+  });
+
+  test('LL-59 大屏档 2560×1440：棋盘 700 / 格 40 / 字牌 18px（守第三档门槛）', async ({ page }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await openLlk(page);
+    const m = await metrics(page);
+    // 2K 的实测上限其实到 1066（格 62.9），这里只给 700 是**有意封顶**（《62》§9 拍板 2）：
+    // 档越多门槛越难守，且源图每脸只有 128px，格 40 已是 1:3.2 的缩小采样。
+    check('LL-59-棋盘宽', Math.abs(m.w - 700) <= 2, `棋盘宽 ${m.w}（应 700 ± 2）`);
+    check('LL-59-格宽', Math.abs(m.cell - 40) <= 0.5, `格宽 ${m.cell}（应 40 ± 0.5）`);
+    check('LL-59-字牌字号', (await fallbackFont(page)) === '18px', '大屏档字牌应为 18px');
+    check('LL-59-不溢出', m.scrollH <= m.clientH + 1 && m.scrollW <= m.clientW + 1,
+      `纵向 ${m.scrollH}/${m.clientH}、横向 ${m.scrollW}/${m.clientW}`);
+  });
+});
