@@ -1823,13 +1823,29 @@ test.describe('关卡日历与服务端榜单（H-018）', () => {
     //   正好把"只有提交这条路失败"隔出来。
     // ⚠ 期号必须挑一个**服务端缓存里没有纪录**的日子：有纪录时 SubmitAsync 会先返回 null（不够快），
     //   走的是灰字分支，断言失败文案就会变成假红。
-    await page.goto('/llkcalendar', { waitUntil: 'domcontentloaded' });
-    const free = await page.evaluate(() => {
+    // ⚠ P-169：**每月 1 日样本空间为 0**。那天本月只有一个可玩格（1 号），而它已被前一条 LL-39
+    //   写进「测试者 148 秒」⇒ 这里一个空格都找不到，用例必红（2026-12-01 实测连红两次）。
+    //   修法不是"写死一个期号"（那会在缓存残留时红在别处），而是**跨月回退**：本月满了就翻到
+    //   上个月再找一轮（上月是满月，28~31 个格，且 beforeAll 已把数据目录删过 ⇒ 必然全空）。
+    //   两轮都没有才判红 —— 那时是真"榜单被跑满了"，提示换月才是对的。
+    // 用 open 而不是裸 goto：翻月要点导航按钮，SSR 出来的 DOM 还点不动（要等 circuit 建连）。
+    await open(page, '/llkcalendar', 1200);
+    const pickFree = () => page.evaluate(() => {
       const c = [...document.querySelectorAll('.llk-cal-cell')]
         .find(el => !el.disabled && (el.dataset.sec ?? '') === '');
       return c ? Number(c.dataset.issue) : 0;
     });
-    check('LL-42-选到空档', free > 0, `没找到无纪录的可玩格（${free}）—— 本月被跑满了，用例需要换月取样`);
+    let free = await pickFree();
+    let sampled = '本月';
+    if (!free) {
+      const before = (await page.textContent('.llk-cal-title')) || '';
+      await page.locator('.llk-cal-nav').first().click();
+      await expect.poll(() => page.textContent('.llk-cal-title'), { timeout: 5000 }).not.toBe(before);
+      free = await pickFree();
+      sampled = '上个月';
+    }
+    check('LL-42-选到空档', free > 0,
+      `${sampled}没有无纪录的可玩格（${free}）—— 本月满了应回退上月再找（P-169），两轮都空才是真的需要换月`);
     const ISSUE = free || 20261105;
 
     const board = cellsWith([[idx(0, 0), 1], [idx(0, 1), 1]]);
