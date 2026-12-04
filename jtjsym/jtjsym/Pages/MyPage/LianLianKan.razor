@@ -37,6 +37,12 @@
         <button class="llk-flash-btn" type="button"
                 disabled="@FlashDisabled"
                 @onclick="OnFlashClicked">@LlkCopy.FlashButton(game.FlashLeft)</button>
+        @* 《63》C-123：超大模式开关。**只在 ≥360 宽 且 ≥840 高**的机器上露脸（CSS 藏，见文件末）——
+           375×667 上算得格只有 21.4（比常态 20.06 大 5%），给这种按钮比不给更糟。
+           态用 aria-pressed 表达，文案不变（「大图标」= 这个按钮干什么，不是它现在的状态）。 *@
+        <button class="llk-big-btn" type="button"
+                aria-pressed="@(bigTiles ? "true" : "false")"
+                @onclick="OnBigClicked">@LlkCopy.BigButton</button>
         <p class="llk-stat llk-best">@(LlkCopy.BestLabel)：@(isBestLoaded ? FormatBest(best) : LlkCopy.NoRecord)</p>
         @* H-023：生肖月主题。**独立 span**，不挤进 .llk-elapsed / .llk-best —— 那两个节点被 e2e 的
            readElapsed / readBestText 取"第一个数字"，塞进去就把「狗月 · 十一月」读成用时（《54》同类事故）。
@@ -62,7 +68,14 @@
         <p class="session-tip llk-resume-tip" role="status">@LlkCopy.ResumeTip</p>
     }
 
-    <div class="llk-board-wrap">
+    @* 《63》C-123 / P-170：新增 .llk-board-stage 包住**棋盘 + 三个遮罩 + 放大镜**。
+       它存在的唯一理由是超大模式：那时 wrap 变成 `overflow-x:auto` 的滚动容器，
+       遮罩若仍是 wrap 的直接子元素，`inset:0` 就相对"滚动容器的可视框"算 ⇒ 横向滚 72px 后
+       遮罩整体左移 72px，右半块盘露在遮罩外面（实测左边界 −60、宽 366）。
+       套一层 stage（position:relative，宽 = 棋盘宽）之后，遮罩与棋盘同移，永远不会错位；
+       常态下 stage 宽 = wrap 宽，`inset:0` 与改造前逐像素一致。 *@
+    <div class="llk-board-wrap @(bigTiles ? "llk-big-wrap" : null)">
+        <div class="llk-board-stage @(selectedIdx >= 0 ? "has-pick" : null)">
         @* 320 个格位恒定存在：消除只是加 .is-gone（透明 + 缩小），**不移除节点** ——
            盘面不会因为消除而重排，e2e 的 data-idx 也就永远指同一格。
            ⚠ H-023 起格位（320）≠ 方块数（128~130，v2.8 降量前是 134~216）：空白与黑块也占一个格位节点，
@@ -71,7 +84,7 @@
            aria-busy 给读屏软件同一语义（两者都不改布局）。
            ⚠ 属性名带 llk 前缀：《39》已建立 data-llk-* 专门标识"状态机标记"
            （data-llk-mode / data-llk-bend），而 data-idx / data-face 是"结构数据"那一族。 *@
-        <div class="llk-board" role="grid" aria-label="连连看棋盘"
+        <div class="llk-board @(bigTiles ? "llk-big" : null)" role="grid" aria-label="连连看棋盘"
              data-llk-reshuffling="@(isReshuffling ? "1" : null)"
              aria-busy="@(isReshuffling ? "true" : null)">
             @for (var i = 0; i < LianliankanCore.CellCount; i++)
@@ -219,6 +232,16 @@
                 </div>
             </div>
         }
+        @* 《63》C-124：选中放大镜。**挂 stage 不挂状态行** —— 挂状态行会让行高 50→80px，
+           每次选中/取消盘面上下跳 30px（一局要点几十次），320 屏的纵向余量还会只剩 4px。
+           浮层零布局、零位移，代价是右上角 54×54 会盖住 1~2 格（选中那块正好是你要认的那张附近）。
+           只在 has-pick（= 有选中格）时露脸，`pointer-events:none` 不挡点击。
+           ⚠ 背景表达式必须与 .llk-cell 一致（600% 400% + 20% / 33.3333%），否则放大的不是那张脸。 *@
+        @* ⚠ 自定义属性名**不能**用 `--c` / `--r`：LL-01 拿"HTML 里 `--c:` 出现 320 次"当
+           "320 个格位"的结构锚，多一个带 `--c` 的节点会让它数成 321（实测就是这么红的）。
+           放大镜用自己的一对 `--mc` / `--mr`。 *@
+        <div class="llk-mag" aria-hidden="true" style="--mc:@magCol;--mr:@magRow"></div>
+        </div>
     </div>
 </div>
 
@@ -272,6 +295,15 @@
         width: 100%;
         display: flex;
         justify-content: center;
+    }
+
+    /* 《63》C-123：棋盘 + 遮罩 + 放大镜的共同定位上下文。
+       常态下它宽 = wrap 宽、无定位副作用（与改造前 `.llk-board-wrap` 当定位父**逐像素一致**）；
+       超大模式下它变成 510px 定宽块，wrap 才去滚动 —— 于是遮罩跟着盘走（P-170）。
+       ⚠ 别把 `overflow:hidden` 加到这一层：那会把放大镜与遮罩的圆角裁掉。 */
+    .llk-board-stage {
+        position: relative;
+        width: 100%;
     }
 
     /* 棋盘尺寸零 vw 算术（《36》v2.1 §3.1）：轨道等分 ⇒ 格宽 = min(容器宽/16, 24px)，
@@ -511,7 +543,8 @@
        《61》C-118：灵感闪现按钮与它**并列共享**这套样式（两个类名，一份规则）。
        用并列选择器而不是给它再加一个 .llk-hint-btn 类 —— 后者会让 e2e 的单元素选择器撞严格模式。 */
     .llk-hint-btn,
-    .llk-flash-btn {
+    .llk-flash-btn,
+    .llk-big-btn {
         margin: 0;
         padding: 1px 10px;
         font-family: inherit;
@@ -529,6 +562,21 @@
         color: #9E9E9E;
         border-color: #DCD3C8;
         cursor: default;
+    }
+
+    /* 《63》C-123：开关的**常隐**态。门槛与超大模式的媒体查询同款（≥360×840），
+       两处必须一起改 —— 门槛放宽而这里不放宽，按钮会出现但点了没反应（CSS 规则不命中）。
+       ⚠ 用 `display:none` 而不是 `visibility:hidden`：后者仍占状态行的一格宽度，
+         390 屏的状态行会被它撑到折行（实测多一行 22px）。
+       ⚠ 不加 .llk-hint-btn 类复用 —— e2e 的 `.llk-hint-btn` 是单元素选择器（严格模式）。
+       开机态的强调：aria-pressed="true" 时描边转朱砂色，这也让 e2e 有个非布局的判据。 */
+    .llk-big-btn {
+        display: none;
+    }
+
+    .llk-big-btn[aria-pressed="true"] {
+        border-color: #B3423C;
+        color: #B3423C;
     }
 
     .llk-overlay {
@@ -719,6 +767,45 @@
         }
     }
 
+    /* 《63》C-124：选中放大镜。挂 .llk-board-stage 的右上角浮层。
+       它解决的是**确认**（这一对到底是不是同一张脸），不是辨认 —— 批二之后常态脸径已到 19.4px。
+       ⚠ 三层必须照抄：`position:absolute` + 两个 `pointer-events` 相反的约定（自己不挡点击）、
+         `opacity` 过渡（**不许改 width/height/display**：那会带布局，一选中盘面就跳）。
+       ⚠ `background-size` 与 `background-position` 的半成品最坑：写成 `600% 400%` 却忘了
+         `calc(var(--mc) * 20%) calc(var(--mr) * 33.3333%)`，放大镜里永远是第一张脸（左上角那只鼠）。
+       ⚠ 变量名是 `--mc` / `--mr` 而**不是**格子的那一对（列/行）变量：LL-01 用"首包里那个
+         列变量标识符出现 320 次"当"320 个格位"的结构锚，复用同名会让它数成 321
+         （⚠ 连注释里都不许写出完整标识符 + 冒号 —— 样式块是原样输出的，注释也算进 HTML）。
+       48px ⇒ 脸径 44px（92.2% 占格率），是常态 19.4px 的 2.3 倍。 */
+    .llk-mag {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 48px;
+        height: 48px;
+        border-radius: 8px;
+        border: 1px solid #C9B7A8;
+        background-color: #F3ECE1;
+        background-image: url('/Images/llk/faces.png');
+        background-size: 600% 400%;
+        background-repeat: no-repeat;
+        background-position: calc(var(--mc, 0) * 20%) calc(var(--mr, 0) * 33.3333%);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity .12s;
+    }
+
+    .llk-board-stage.has-pick .llk-mag {
+        opacity: 1;
+    }
+
+    /* 无图模式（sprite 被拦）时放大镜没有脸可放，藏掉 —— 否则右上角浮着一块空米纸，
+       看着像"有个格子没画出来"。字牌模式下"确认"由格子里的单字 + 族色条承担。 */
+    .llk-board.llk-no-sprite ~ .llk-mag {
+        display: none;
+    }
+
     /* ── 桌面分档放大（《62》H-024 / C-120）────────────────────────────────
        棋盘是 16:20 的竖长方形（每格 1:1），所以**能放大的上限由纵向预算决定、不是横向**。
        纵向占用 = 棋盘顶 106.4 + 棋盘高；再留一行提示（.session-tip 实测 20px）+ 缓冲 17.6px
@@ -745,6 +832,47 @@
     @@media (min-width: 1440px) and (min-height: 1040px) {
         .llk-board { max-width: min(100%, 700px); }                    /* 格 40 */
         .llk-board.llk-no-sprite .llk-cell .llk-face-fb { font-size: 18px; }
+    }
+
+    /* ── 超大模式（《63》C-123 / P-170）────────────────────────────────────
+       门槛 `≥360 宽 且 ≥840 高` 不是拍脑袋：按《62》那条公式反推 ——
+       可用高 = 100vh − 163.6（棋盘顶） − 37.6（一行提示 + 缓冲），
+       格 = min(30, (可用高 − 19×2)/20)；840 高对应"算得格 ≈ 26"，
+       再矮就只剩 375×667 的 21.4（比常态 20.06 只大 5%），给那种按钮比不给更糟。
+       ⚠ 三处缺一不可（《63》§6.2，每条都有实测症状）：
+         ① `flex: 0 0 auto` —— 漏了它，stage 是 wrap 的 flex item，`width:510px` 被 flex-shrink
+            压回容器宽 366，症状是"开关点了没反应"；
+         ② wrap 上的 `justify-content: flex-start` —— 滚动容器里保留 `center` 时，溢出部分
+            跑到左边且**滚不回来**（经典 flex 溢出坑）；
+         ③ 遮罩必须挂在 stage 上（标记层已改），否则 `inset:0` 相对滚动可视框算，滚 72px 后遮罩左移 72px。
+       510 = 16×30 + 15×2（gap 2 家族），板高 638；390×844 上初始化 scrollLeft = (510−366)/2 = 72。
+       ⚠ 本块**额外加了 `max-width: 959px`**（《63》原文只有宽 360 / 高 840 两条）：
+         桌面三档给的是 32 / 36 / 40 的格，比超大模式的 30 **更大** ——
+         在桌面上露出这个开关，点下去反而把棋盘从 572/636/700 缩到 510。
+         这不是"多一个功能"，是"给了一个会变小的按钮"，所以按"手机档才给"收口；
+         同时避免桌面状态行多一个按钮（LL-56~59 的版式基线完全不动）。 */
+    @@media (min-width: 360px) and (max-width: 959px) and (min-height: 840px) {
+        .llk-big-btn {
+            display: inline-block;
+        }
+
+        .llk-board-wrap.llk-big-wrap {
+            overflow-x: auto;
+            justify-content: flex-start;
+        }
+
+        .llk-board-wrap.llk-big-wrap .llk-board-stage {
+            flex: 0 0 auto;
+            width: 510px;
+        }
+
+        /* 常态的 `max-width: min(100%, 430px)` 与 `margin: 0 auto` 都要让位：
+           这条规则的特异性（0,2,0）压得住手机档的 `.llk-board`（0,1,0），
+           但压不住桌面三档的 `.llk-board`（同样是 0,1,0，靠顺序 —— 本块在最末，所以也压得住）。 */
+        .llk-board.llk-big {
+            max-width: none;
+            margin: 0;
+        }
     }
 </style>
 
@@ -860,6 +988,9 @@
     /// <summary>读闸：只读一次 rulesSeen，避免每次 firstRender 都跑一遍 JS。</summary>
     private bool isRulesChecked;
 
+    /// <summary>读闸：只读一次 <see cref="LlkKeys.BigTiles"/>（《63》C-123）。</summary>
+    private bool isBigPrefRead;
+
     /// <summary>
     /// 提示按钮的禁用口径。
     /// <para>遮罩期也必须禁用：遮罩只盖 <c>.llk-board-wrap</c>，状态行在它上方仍可点 ——
@@ -891,6 +1022,83 @@
     private bool FlashDisabled =>
         isRestoring || isReshuffling || isFlashing || showRules || isTimedOut
         || game.IsCleared || game.FlashLeft <= 0;
+
+    // ───────────────────── 超大模式（《63》C-123） ─────────────────────
+
+    /// <summary>
+    /// 「大图标」开关。<b>默认关</b>，跨会话记忆在 <see cref="LlkKeys.BigTiles"/>。
+    /// <para>关态与改造前<b>逐像素一致</b>：不加 <c>llk-big</c> / <c>llk-big-wrap</c> 两个类，
+    /// 那三条 510px 的规则就一条都不命中。</para>
+    /// <para>⚠ 它只改显示，<b>不碰</b> <see cref="LianliankanCore"/> 与快照：盘面、计时、次数全都不变。
+    /// 所以切换开关不需要重开一局，也不需要 StateHasChanged 之外的动作。</para>
+    /// <para>⚠ 开关的<b>显示</b>门槛（≥360 宽 且 ≥840 高）写在 CSS 里，不在 C# 里判 ——
+    /// 服务端不知道视口。两边必须一起改，否则症状是"按钮出现了但点了没反应"
+    /// （C# 收到点击、改了状态，可样式规则不命中）。</para>
+    /// </summary>
+    private bool bigTiles;
+
+    private int bigModuleFailed;    // 0 = 没试过/正常；1 = 模块加载失败（不再重试）
+
+    /// <summary>放大镜要放大的那张脸在 sheet 里的列。<b>没有选中、或选中的是空格/黑块时给 0</b>
+    /// （与 <c>--c</c> 的兜底同口径：绝对不能给 -1 —— 负偏移会露出 sprite 边缘）。</summary>
+    private int magCol => MagPos.Col;
+
+    /// <summary>同 <see cref="magCol"/>，行。</summary>
+    private int magRow => MagPos.Row;
+
+    /// <summary>
+    /// 选中格的 sprite 坐标。⚠ 用的是 <c>selectedIdx</c> 而不是"最后一次点到的格"：
+    /// 取消选中后 `has-pick` 消失、浮层 opacity 归 0，但 <c>--c/--r</c> 仍是上一张脸 —— 这没问题，
+    /// 因为此时它不可见；反过来若用 -1 兜底，反而会在淡出的 120ms 里闪一下左上角那格。
+    /// </summary>
+    private (int Col, int Row) MagPos
+    {
+        get
+        {
+            if (selectedIdx < 0 || selectedIdx >= LianliankanCore.CellCount) return (0, 0);
+            var face = game.Cells[selectedIdx];
+            return face > 0 ? LianliankanThemes.Position(face) : (0, 0);
+        }
+    }
+
+    /// <summary>
+    /// 切换超大模式。写盘失败（隐私模式）不影响本次切换 —— 只是下次进来记不住。
+    /// </summary>
+    private async Task OnBigClicked()
+    {
+        bigTiles = !bigTiles;
+        try
+        {
+            await JS.InvokeVoidAsync("localStorage.setItem", LlkKeys.BigTiles, bigTiles ? "1" : "0");
+        }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+
+        StateHasChanged();                  // 类名在标记上，改完必须重画（服务端状态不在 DOM 里）
+        await CenterBigAsync();
+    }
+
+    /// <summary>
+    /// 打开时把横向滚动条居中：510 的盘放在 366 的容器里，默认停在最左 ⇒ 玩家第一眼看到左半边。
+    /// <para>调用点只有两处：开关点开、以及 firstRender 读到"上次是开着的"。关掉时不调
+    /// （没有滚动条，scrollLeft 恒 0）。</para>
+    /// <para>⚠ 必须等一帧：<c>StateHasChanged()</c> 只是<b>排队</b>重画，调用它的当下 DOM 里
+    /// 还没有 <c>llk-big-wrap</c>，此时读 <c>scrollWidth</c> 拿到的是旧值（366）⇒ 算出 0 偏移。</para>
+    /// </summary>
+    private async Task CenterBigAsync()
+    {
+        if (!bigTiles) return;
+        if (bigModuleFailed != 0) return;
+        try
+        {
+            bigModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/llkbig.js");
+            await bigModule.InvokeAsync<int>("center", ".llk-big-wrap");
+        }
+        catch (JSException) { bigModuleFailed = 1; }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+    }
 
     // ───────────────────── 重排过渡（D-31） ─────────────────────
 
@@ -941,6 +1149,9 @@
     private IJSObjectReference? visibilityModule;
     private IJSObjectReference? lineModule;
     private IJSObjectReference? shuffleModule;
+
+    /// <summary>超大模式的居中助手（《63》C-123）。只在开关打开时加载，所以单独一个模块。</summary>
+    private IJSObjectReference? bigModule;
     private DotNetObjectReference<LianLianKan>? selfRef;
 
     private string FormatBest(int? v) => v is null ? LlkCopy.NoRecord : $"{v}";
@@ -1309,6 +1520,29 @@
             {
                 isRestoring = false;                    // 任何失败路径都不能把页面永久卡在恢复态
                 if (!disposed) StateHasChanged();
+            }
+        }
+
+        // ②.5 超大模式偏好（《63》C-123）。放在恢复之后、遮罩之前：先让盘面按记忆定好大小，
+        //      再决定要不要弹规则 —— 反过来会出现"规则遮罩按 366 宽排版、关掉后盘面变 510"的跳动。
+        //      ⚠ 值只认 "1"：隐私模式下 getItem 抛 JSException，此时保持默认关（不写也不报）。
+        //      ⚠ 打开态必须**再调一次居中**：firstRender 这一刻 DOM 已经是 510 宽的 stage，
+        //        但 wrap 的 scrollLeft 还停在 0 —— 不居中的症状是"上次开着大图标，这次进来只看得到左半边"。
+        if (!isBigPrefRead)
+        {
+            isBigPrefRead = true;
+            try
+            {
+                bigTiles = await JS.InvokeAsync<string?>("localStorage.getItem", LlkKeys.BigTiles) == "1";
+            }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { }
+            catch (ObjectDisposedException) { }
+
+            if (bigTiles)
+            {
+                StateHasChanged();
+                await CenterBigAsync();
             }
         }
 
@@ -1914,6 +2148,14 @@
         try
         {
             if (shuffleModule is not null) await shuffleModule.DisposeAsync();
+        }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+
+        try
+        {
+            if (bigModule is not null) await bigModule.DisposeAsync();
         }
         catch (JSException) { }
         catch (JSDisconnectedException) { }

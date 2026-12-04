@@ -44,6 +44,15 @@ public static class LlkKeys
     /// 与 <see cref="Best"/> 分开存：纪录刷新时名字会跟着换，昵称不该被榜数据牵着走。</para>
     /// </summary>
     public const string Nickname = "jtjsym.llk.nickname";
+
+    /// <summary>
+    /// 超大模式开关（《63》C-123）：<c>localStorage</c>，"1" = 开、其它/缺省 = 关。
+    /// <para><b>纯显示偏好</b>，不进快照：它不影响盘面、计时、次数中的任何一项，
+    /// 所以开一局、关掉、再开一局都还是同一局（快照版本也不用动）。</para>
+    /// <para>⚠ 只有"开"会写 "0" 吗？会 —— 显式写 "0" 而不是 removeItem：
+    /// 后者会让"用户主动关掉"和"从没点过"共用同一条路径，将来加"默认开"的灰度时无法区分。</para>
+    /// </summary>
+    public const string BigTiles = "jtjsym.llk.bigTiles";
 }
 
 /// <summary>

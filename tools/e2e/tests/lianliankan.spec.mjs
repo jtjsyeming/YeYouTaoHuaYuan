@@ -2677,4 +2677,126 @@ test.describe('手机图标放大（H-025）', () => {
       return cs.backgroundSize.split(',').length === 2 && cs.backgroundSize.includes('600% 400%');
     }), '两层背景被改动（改图方案的前提是 CSS 零改动）');
   });
+
+  test('LL-61 超大模式：开 → 510/可横滚/居中 72/能消一对/遮罩跟着盘；关 → 366，刷新记得住（C-123 + P-170）', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openLlk(page);
+    // 4 块盘（2 对）：一对用于"放大后点击链路仍通"，另一对留到通关时验证遮罩位置
+    await seedSession(page, {
+      cells: cellsWith([[idx(0, 0), 1], [idx(0, 1), 1], [idx(10, 0), 2], [idx(10, 1), 2]]),
+      elapsed: 7,
+    });
+
+    const btn = page.locator('.llk-big-btn');
+    check('LL-61-按钮可见', await btn.isVisible(), '390×844 上「大图标」应当可见（CSS 门槛 ≥360×840）');
+    check('LL-61-默认关', (await btn.getAttribute('aria-pressed')) === 'false', '默认必须是关');
+
+    const off = await geom(page);
+    check('LL-61-关态宽', Math.abs(off.stageW - 366) <= 2, `关态 stage ${off.stageW}（应 366 ± 2）`);
+
+    await btn.click();
+    await expect.poll(async () => (await geom(page)).stageW, { timeout: 6000 }).toBeGreaterThan(500);
+    const on = await geom(page);
+    check('LL-61-开态宽', Math.abs(on.w - 510) <= 2, `开态棋盘 ${on.w}（应 510；366 说明 flex-shrink 把它压回去了）`);
+    // flex: 0 0 auto 是"点了没反应"的那条根因（《63》§2.5），单独成一条判据
+    check('LL-61-flex', on.stageFlex.startsWith('0 0 auto'), `stage flex=${on.stageFlex}（应 0 0 auto）`);
+    check('LL-61-可横滚', on.wrapOverflowX === 'auto' && on.wrapScrollW - on.wrapClientW >= 100,
+      `overflow=${on.wrapOverflowX}、可滚 ${on.wrapScrollW - on.wrapClientW}px（应 ≥100）`);
+    check('LL-61-居中', Math.abs(on.scrollLeft - 72) <= 3, `scrollLeft=${on.scrollLeft}（应 72 ± 3 = (510−366)/2）`);
+    // 横滚是**容器内**的，不允许把整页撑宽
+    check('LL-61-不撑宽文档', on.docScrollW <= on.innerW + 1, `文档宽 ${on.docScrollW} / 视口 ${on.innerW}`);
+
+    // 放大之后点击链路必须仍然可用（命中区、坐标、连线全是按实测中心走的，放大不该影响）
+    let before = (await readCells(page)).filter(v => v > 0).length;
+    check('LL-61-前置', before === 4, `块数 ${before}（应 4；不等于说明档被成对闸丢弃，测的是真实每日盘）`);
+    await clickCell(page, idx(0, 0));
+    await clickCell(page, idx(0, 1));
+    await expect.poll(async () => (await readCells(page)).filter(v => v > 0).length, { timeout: 8000 }).toBe(2);
+
+    // P-170：通关遮罩必须盖在**整块盘**上（滚 72px 后不再露半块）。
+    // 旧结构（遮罩挂在 wrap 上）在这里会得到 left = wrap.left − 72、宽 = 366。
+    await clickCell(page, idx(10, 0));
+    await clickCell(page, idx(10, 1));
+    await expect.poll(() => page.locator('.llk-win').count(), { timeout: 8000 }).toBe(1);
+    const ov = await page.evaluate(() => {
+      const o = document.querySelector('.llk-win').getBoundingClientRect();
+      const b = document.querySelector('.llk-board').getBoundingClientRect();
+      return { ol: +o.left.toFixed(1), ow: +o.width.toFixed(1), bl: +b.left.toFixed(1), bw: +b.width.toFixed(1) };
+    });
+    check('LL-61-遮罩对齐(P-170)', Math.abs(ov.ol - ov.bl) <= 2 && Math.abs(ov.ow - ov.bw) <= 2,
+      `遮罩 left=${ov.ol} 宽=${ov.ow}、棋盘 left=${ov.bl} 宽=${ov.bw}（旧结构会差 72px）`);
+
+    // 记忆：刷新后仍是开
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.Blazor, null, { timeout: 15000 }).catch(() => {});
+    await sleep(1400);
+    check('LL-61-刷新记忆', (await btn.getAttribute('aria-pressed')) === 'true',
+      '刷新后必须记得"上次是开着的"（localStorage jtjsym.llk.bigTiles）');
+    await expect.poll(async () => (await geom(page)).stageW, { timeout: 6000 }).toBeGreaterThan(500);
+
+    // 关回去：逐像素回到 366
+    await btn.click();
+    await expect.poll(async () => (await geom(page)).stageW, { timeout: 6000 }).toBeLessThan(400);
+    const back = await geom(page);
+    check('LL-61-关态复原', Math.abs(back.stageW - 366) <= 2 && back.scrollLeft === 0,
+      `关态 stage ${back.stageW}、scrollLeft ${back.scrollLeft}（应 366 与 0）`);
+  });
+
+  test('LL-62 放大镜：选中出浮层且盘面 top 不变、取消即隐、48px、不吃点击（C-124）', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openLlk(page);
+
+    const t0 = (await geom(page)).top;
+    check('LL-62-初始隐藏', (await mag(page)).opacity === '0', '没选中时放大镜必须不可见');
+
+    const target = page.locator('.llk-cell[data-face]').first();
+    const cellIdx = Number(await target.getAttribute('data-idx'));
+    await target.click();
+    await expect.poll(async () => (await mag(page)).opacity, { timeout: 5000 }).toBe('1');
+
+    const m = await mag(page);
+    check('LL-62-尺寸', Math.abs(m.w - 48) <= 1 && Math.abs(m.h - 48) <= 1, `浮层 ${m.w}×${m.h}（应 48×48）`);
+    // 背景必须是"那张脸"：position 由 --c/--r 算，与格子同一套公式
+    const expectPos = await page.evaluate(i => {
+      const c = document.querySelector(`.llk-cell[data-idx="${i}"]`);
+      const s = c.getAttribute('style') || '';
+      const col = (s.match(/--c:\s*(-?\d+)/) || [])[1];
+      const row = (s.match(/--r:\s*(-?\d+)/) || [])[1];
+      return `${Number(col) * 20}% ${(Number(row) * 100 / 3).toFixed(4)}%`;
+    }, cellIdx);
+    check('LL-62-显示的是选中那张脸', m.pos.replace(/\s+/g, ' ').trim() === expectPos,
+      `背景位置 ${m.pos}（应 ${expectPos}；0% 0% = 永远显示左上角那只鼠）`);
+
+    // 零位移：浮层是 absolute，选中/取消都不该动盘面
+    const t1 = (await geom(page)).top;
+    check('LL-62-零位移', Math.abs(t1 - t0) <= 0.5, `选中后棋盘 top ${t0} → ${t1}（挂状态行的方案会 +30）`);
+
+    // 不吃点击：放大镜盖住右上角 1~2 格（pointer-events:none ⇒ 点击穿透到格子）
+    // ⚠ 不能硬点 idx(0,15)：那里很可能是空格（`.is-gone` 自己带 pointer-events:none），
+    //   于是 Playwright 会报"被 .llk-board 拦截"——看着像放大镜吃点击，其实是点到空格上了。
+    //   正确做法：先静态判 pointer-events，再"只在浮层下确实压着有脸的格"时做穿透实测。
+    check('LL-62-不吃点击(静态)', m.pointerEvents === 'none', `放大镜 pointer-events=${m.pointerEvents}（应 none）`);
+    const underIdx = await page.evaluate(() => {
+      const mr = document.querySelector('.llk-mag').getBoundingClientRect();
+      const hit = [...document.querySelectorAll('.llk-cell[data-face]')].find(c => {
+        const r = c.getBoundingClientRect();
+        return r.right > mr.left && r.left < mr.right && r.bottom > mr.top && r.top < mr.bottom;
+      });
+      return hit ? Number(hit.getAttribute('data-idx')) : -1;
+    });
+    if (underIdx >= 0) {
+      await page.locator(`.llk-cell[data-idx="${underIdx}"]`).click({ timeout: 5000 });
+      await sleep(300);
+      const sel = await page.evaluate(i =>
+        document.querySelector(`.llk-cell[data-idx="${i}"]`).classList.contains('is-selected'), underIdx);
+      check('LL-62-不吃点击', sel, `放大镜下面那一格（idx ${underIdx}）点不动 —— pointer-events 丢了`);
+    }
+
+    // 取消选中 → 浮层隐去，盘面仍不动
+    const sel2 = page.locator('.llk-cell.is-selected').first();
+    await sel2.click();
+    await expect.poll(async () => (await mag(page)).opacity, { timeout: 5000 }).toBe('0');
+    const t2 = (await geom(page)).top;
+    check('LL-62-取消后零位移', Math.abs(t2 - t0) <= 0.5, `取消后棋盘 top ${t2}（基准 ${t0}）`);
+  });
 });

@@ -47,6 +47,13 @@ public static class LlkCopy
     /// </summary>
     public static string FlashButton(int left) => left > 0 ? "灵感闪现" : "灵感闪现 · 用完";
 
+    /// <summary>
+    /// 状态行里的「大图标」开关（《63》C-123）。<b>不随开关状态改文案</b> ——
+    /// 它说的是"这个按钮干什么"，状态由 <c>aria-pressed</c> 与朱砂描边表达。
+    /// 改成「小图标」会让人以为按下去是"缩小"，而它实际是"取消放大"（两步心智 vs 一步）。
+    /// </summary>
+    public const string BigButton = "大图标";
+
     /// <summary>「图案不同」的裸文案：角色名取不到（编号越界）时退化用它，不拼空名。</summary>
     public const string DifferentFacesBare = "图案不同";
 
