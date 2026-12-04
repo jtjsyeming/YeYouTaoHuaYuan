@@ -2597,3 +2597,84 @@ test.describe('桌面分档放大（H-024 / C-120）', () => {
       `纵向 ${m.scrollH}/${m.clientH}、横向 ${m.scrollW}/${m.clientW}`);
   });
 });
+
+// ───── H-025 / C-121~C-124：手机图标放大（gap 2 + sprite 归一化 + 超大模式 + 放大镜） ─────
+//
+// 判据纪律（与 LL-56~59 那组同源，但手机档另有三条自己的坑）：
+//   ① **视口必须用 page.setViewportSize**，别用 test.use —— 后者作用于整个文件，
+//      默认 1400×1000 一改，前面 59 条全部换档（桌面三档的用例就是靠默认视口守着的）。
+//   ② 量格宽一律挑 `.llk-cell[data-face]`：空格走 `.is-gone`（transform: scale(.6)），
+//      getBoundingClientRect 只有真格宽的 60%。
+//   ③ 390×844 是"贴边生效"的那一档（容器 342 → 366、格 17.63 → 21.00）。
+//      它同时是超大模式的显示门槛（≥360×840）以内，所以两条用例共用这个视口。
+test.describe('手机图标放大（H-025）', () => {
+  /** 棋盘/容器/滚动的实测值。`scrollW/innerW` 是**文档级**横向溢出，LL-10 与 NF-02b 的前提。 */
+  const geom = page => page.evaluate(() => {
+    const q = s => document.querySelector(s);
+    const de = document.documentElement;
+    const wrap = q('.llk-board-wrap');
+    const stage = q('.llk-board-stage');
+    const bd = q('.llk-board');
+    const c = document.querySelector('.llk-cell[data-face]');
+    const r = bd.getBoundingClientRect();
+    return {
+      wrapW: wrap.getBoundingClientRect().width,
+      wrapScrollW: wrap.scrollWidth,
+      wrapClientW: wrap.clientWidth,
+      scrollLeft: Math.round(wrap.scrollLeft),
+      stageW: stage.getBoundingClientRect().width,
+      stageFlex: getComputedStyle(stage).flex,
+      wrapOverflowX: getComputedStyle(wrap).overflowX,
+      w: +r.width.toFixed(2), h: +r.height.toFixed(2), top: +r.top.toFixed(2),
+      cell: c ? +c.getBoundingClientRect().width.toFixed(2) : -1,
+      gap: getComputedStyle(bd).gap,
+      docScrollW: de.scrollWidth, innerW: window.innerWidth,
+      docScrollH: de.scrollHeight, innerH: window.innerHeight,
+    };
+  });
+
+  /** 放大镜浮层的可见态。opacity 是唯一"零位移"判据 —— 它不该改任何盒模型。 */
+  const mag = page => page.evaluate(() => {
+    const m = document.querySelector('.llk-mag');
+    if (!m) return null;
+    const cs = getComputedStyle(m);
+    const r = m.getBoundingClientRect();
+    return {
+      opacity: cs.opacity,
+      w: +r.width.toFixed(2), h: +r.height.toFixed(2),
+      pos: cs.backgroundPosition,
+      size: cs.backgroundSize,
+      pointerEvents: cs.pointerEvents,
+    };
+  });
+
+  test('LL-60 手机 390×844：格 21.00、贴边生效、无文档级横向溢出、sprite 仍是 768×512（C-121/C-122）', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openLlk(page);
+    const m = await geom(page);
+
+    // 贴边（margin 8px -12px 0）把容器从 342 拉到 366；gap 2 ⇒ 格 (366−30)/16 = 21.00
+    check('LL-60-棋盘宽', Math.abs(m.w - 366) <= 2, `棋盘宽 ${m.w}（应 366 ± 2 —— 342 说明贴边没生效）`);
+    check('LL-60-格宽', Math.abs(m.cell - 21) <= 0.3, `格宽 ${m.cell}（应 21.00；17.63 = gap 还是 4 且没贴边）`);
+    check('LL-60-gap', m.gap === '2px', `棋盘 gap ${m.gap}（应 2px；4px 说明手机档没命中）`);
+    // 文档级横向溢出（LL-10 / NF-02b 的前提）：贴边是负数 margin，很容易把它撑出来
+    check('LL-60-不横向溢出', m.docScrollW <= m.innerW + 1, `文档宽 ${m.docScrollW} / 视口 ${m.innerW}`);
+    check('LL-60-不纵向溢出', m.docScrollH <= m.innerH + 1, `文档高 ${m.docScrollH} / 视口 ${m.innerH}`);
+
+    // 《63》§5.2 的核心承诺：**改图不改公式** —— CSS 一行没动，所以 sprite 的几何必须原样
+    const res = await page.request.get(new URL('/Images/llk/faces.png', page.url()).toString());
+    const buf = await res.body();
+    const isPng = buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const w = isPng ? buf.readUInt32BE(16) : -1;
+    const h = isPng ? buf.readUInt32BE(20) : -1;
+    check('LL-60-sprite尺寸', isPng && w === 768 && h === 512,
+      `sprite ${w}×${h}（应 768×512；尺寸一变，background-size:600% 400% 与 --c/--r 全部失配）`);
+
+    // 归一化之后"每张脸一样大"：任取两格的 sprite 窗口占格率不可区分 —— 这里用"格宽一致"间接守，
+    // 真正的占格率判据在图本身（脚本 tools/assets/resprite-faces.mjs 自检）。
+    check('LL-60-两层背景', await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('.llk-cell'));
+      return cs.backgroundSize.split(',').length === 2 && cs.backgroundSize.includes('600% 400%');
+    }), '两层背景被改动（改图方案的前提是 CSS 零改动）');
+  });
+});
