@@ -2750,23 +2750,38 @@ test.describe('手机图标放大（H-025）', () => {
     const t0 = (await geom(page)).top;
     check('LL-62-初始隐藏', (await mag(page)).opacity === '0', '没选中时放大镜必须不可见');
 
-    const target = page.locator('.llk-cell[data-face]').first();
-    const cellIdx = Number(await target.getAttribute('data-idx'));
-    await target.click();
+    // 选中的格**不能是 (0,0)**：放大镜的 `background-position` 在 (0,0) 上是 `0% 0%`，
+    // 任何"恒显左上角那只鼠"的坏实现都会与期望值重合 ⇒ 断言失去区分度。
+    // 每日盘面不同，第一个有脸的格可能恰好就在 (0,0)（2026-12-05 就是），所以显式挑一个非原点格。
+    const pick = await page.evaluate(() => {
+      const cells = [...document.querySelectorAll('.llk-cell[data-face]')];
+      const pos = c => {
+        const s = c.getAttribute('style') || '';
+        return [Number((s.match(/--c:\s*(-?\d+)/) || [])[1]), Number((s.match(/--r:\s*(-?\d+)/) || [])[1])];
+      };
+      // 优先挑"列与行都不为 0"的格：只避开原点还不够 —— (0,1) 这类的列仍是 0，
+      // 一个"只把行写对、列恒 0"的坏实现照样能过（2026-12-05 红检就挑到了 (0,1)，只验了行轴）。
+      const hit = cells.find(c => { const [col, row] = pos(c); return col > 0 && row > 0; })
+        || cells.find(c => { const [col, row] = pos(c); return col !== 0 || row !== 0; })
+        || cells[0];
+      return hit ? { idx: Number(hit.getAttribute('data-idx')), ...pos(hit).reduce((o, v, i) => ({ ...o, [i ? 'row' : 'col']: v }), {}) } : null;
+    });
+    const cellIdx = pick.idx;
+    await page.locator(`.llk-cell[data-idx="${cellIdx}"]`).click();
     await expect.poll(async () => (await mag(page)).opacity, { timeout: 5000 }).toBe('1');
 
     const m = await mag(page);
     check('LL-62-尺寸', Math.abs(m.w - 48) <= 1 && Math.abs(m.h - 48) <= 1, `浮层 ${m.w}×${m.h}（应 48×48）`);
     // 背景必须是"那张脸"：position 由 --c/--r 算，与格子同一套公式
-    const expectPos = await page.evaluate(i => {
-      const c = document.querySelector(`.llk-cell[data-idx="${i}"]`);
-      const s = c.getAttribute('style') || '';
-      const col = (s.match(/--c:\s*(-?\d+)/) || [])[1];
-      const row = (s.match(/--r:\s*(-?\d+)/) || [])[1];
-      return `${Number(col) * 20}% ${(Number(row) * 100 / 3).toFixed(4)}%`;
-    }, cellIdx);
-    check('LL-62-显示的是选中那张脸', m.pos.replace(/\s+/g, ' ').trim() === expectPos,
-      `背景位置 ${m.pos}（应 ${expectPos}；0% 0% = 永远显示左上角那只鼠）`);
+    // ⚠ 必须**按数值比**，不能比字符串：`--r: 0` 的格浏览器归一化回来是 `0%`，
+    //   而期望串用 toFixed(4) 拼出来是 `0.0000%` ⇒ 选中格恰好在第 0 行时必红（P-172，
+    //   2026-12-05 换日后的真实失败：62 条里唯一一条红，报文 `0% 0%（应 0% 0.0000%）`）。
+    //   这是"跑测日期参与了判据"的又一例。
+    const expectPos = { col: pick.col * 20, row: pick.row * 100 / 3 };
+    const got = (m.pos.match(/-?[\d.]+/g) || []).map(Number);
+    check('LL-62-显示的是选中那张脸',
+      got.length >= 2 && Math.abs(got[0] - expectPos.col) <= 0.01 && Math.abs(got[1] - expectPos.row) <= 0.01,
+      `背景位置 ${m.pos}（应 ${expectPos.col}% ${expectPos.row}%；0% 0% = 永远显示左上角那只鼠）`);
 
     // 零位移：浮层是 absolute，选中/取消都不该动盘面
     const t1 = (await geom(page)).top;
