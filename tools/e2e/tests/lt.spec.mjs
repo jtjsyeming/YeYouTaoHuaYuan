@@ -317,4 +317,64 @@ test.describe('LT 爱情计时器', () => {
     await sleep(2000);
     check('LT-ERR', errors.length === 0, errors.length ? errors.slice(0, 3).join(' | ') : '无 pageerror / console error');
   });
+
+  // H-026 / C-126：霓虹科技改版的结构守卫。
+  // 这一版只动皮不动逻辑，所以判据全部围绕"皮换了、契约没换"：
+  //   ① 舞台真的上了（背景亮度 < 60，否则就是"类名写了、样式没生效"）
+  //   ② 三个 div.timer 仍在、textContent 仍能被 parseTimer 解开（LT-01 的加强版，防止拆 span 时丢空白/丢逗号）
+  //   ③ .lt-days 的 background-clip 真的是 text（渐变字是"写了但没生效"的典型：少个 -webkit- 就退化成纯色块）
+  //   ④ 主行在 520 断点两侧都不裁切（.lt-stage div.timer 必须压过 site.css 的 .timer-display{min-height:52px}）
+  test('LT-33 霓虹舞台：深色底生效、三行文本仍可解析、渐变字与主行不裁切', async ({ page }) => {
+    await open(page, '/loveTime', 1600);
+
+    const m = await page.evaluate(() => {
+      const lum = el => {
+        const c = getComputedStyle(el).backgroundColor.match(/\d+(\.\d+)?/g) || [];
+        return c.length >= 3 ? 0.299 * +c[0] + 0.587 * +c[1] + 0.114 * +c[2] : null;
+      };
+      const stage = document.querySelector('.lt-stage');
+      const days = [...document.querySelectorAll('.lt-days')];
+      const timers = [...document.querySelectorAll('div.timer')];
+      return {
+        hasStage: !!stage,
+        stageLum: stage ? lum(stage) : null,
+        stageRadius: stage ? getComputedStyle(stage).borderRadius : null,
+        timerCount: timers.length,
+        timerTexts: timers.map(t => t.textContent),
+        clockCount: document.querySelectorAll('.lt-clock').length,
+        cardCount: document.querySelectorAll('.lt-card').length,
+        scanCount: document.querySelectorAll('.lt-scan').length,
+        selCount: document.querySelectorAll('fluent-select').length,
+        resetBtns: [...document.querySelectorAll('.love-reset-bar fluent-button')].map(b => b.textContent.trim()),
+        daysClip: days.map(e => getComputedStyle(e).webkitBackgroundClip || getComputedStyle(e).backgroundClip),
+        daysBg: days.map(e => getComputedStyle(e).backgroundImage),
+        // 裁切：scrollHeight/Width 超过自身盒子 +1 即算被裁
+        clipped: [...document.querySelectorAll('div.timer'), ...document.querySelectorAll('.timer-calendar')]
+          .some(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1),
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+
+    check('LT-33-舞台', m.hasStage && m.stageLum !== null && m.stageLum < 60,
+      `.lt-stage=${m.hasStage} 背景亮度=${m.stageLum === null ? 'n/a' : m.stageLum.toFixed(1)}（<60 视为深色）圆角=${m.stageRadius}`);
+
+    const parsed = m.timerTexts.map(parseTimer);
+    check('LT-33-主行', m.timerCount === 3 && parsed.every(Boolean),
+      `div.timer=${m.timerCount} 可解析=${parsed.filter(Boolean).length}/3；文本=${m.timerTexts.map(t => JSON.stringify(t)).join(' | ')}`);
+
+    check('LT-33-拆段', m.clockCount === 3 && m.cardCount === 3 && m.scanCount === 3 && m.selCount === 3,
+      `.lt-clock=${m.clockCount} .lt-card=${m.cardCount} .lt-scan=${m.scanCount} fluent-select=${m.selCount}`);
+
+    // ⚠ 判据只能查「渐变图 + clip:text」这两件事，**不能查 -webkit-text-fill-color 是否为透明** ——
+    //   实测把 fill-color 改成 currentColor 后它仍算成 rgba(0,0,0,0)（`color: transparent` 还在，
+    //   currentColor 就解析成 transparent）⇒ 那种写法恒真，红检永远抓不到"渐变被删掉"。
+    check('LT-33-渐变字', m.daysClip.length === 3 && m.daysClip.every(c => c === 'text') && m.daysBg.every(b => /linear-gradient/.test(b)),
+      `background-clip=${JSON.stringify(m.daysClip)} background-image=${JSON.stringify(m.daysBg.map(b => b.slice(0, 40)))}`);
+
+    check('LT-33-不裁切', !m.clipped && !m.docOverflow,
+      `主行/副行裁切=${m.clipped} 页面横向溢出=${m.docOverflow}`);
+
+    check('LT-33-恢复条', m.resetBtns.join('|') === '恢复相识默认|恢复恋爱默认|恢复结婚默认',
+      `恢复按钮=${m.resetBtns.join('|')}`);
+  });
 });

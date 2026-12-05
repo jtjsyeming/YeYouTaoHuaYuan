@@ -4,21 +4,42 @@
 
 <PageTitle>爱情计时器</PageTitle>
 
-<h1>爱情计时器</h1>
+@* H-026 霓虹科技舞台（方案 A）：深色面板 + HUD 网格 + 霓虹卡片。
+   舞台包住本页全部内容，不碰 MainLayout；网格画在 ::before，内容统一 z-index:1。
+   ⚠ .lt-stage 绝不能加 overflow:hidden —— FluentSelect 的弹出列表是 absolute 子节点，会被裁掉。 *@
+<div class="lt-stage">
+    <h1 class="lt-title">爱情计时器</h1>
+    <div class="lt-subtitle">TIME · DISTANCE · US</div>
 
-<div class="timer timer-display">我们相识已经过去了：@elapsedTimes["meet"].ElapsedTime</div>
-@* 副行只带 timer-calendar：绝不能加 timer 类（LT-01 断言 div.timer 恰为 3 个） *@
-<div class="timer-calendar">@elapsedTimes["meet"].CalendarText</div>
+    <div class="lt-cards">
+        <div class="lt-card">
+            <div class="lt-scan"></div>
+            <div class="lt-label">我们相识已经过去了</div>
+            @* 主行三段 span 之间不得换行/留白：textContent 必须仍逐字等于
+               「N 天, H 小时, M 分钟, S 秒」——lt.spec 的 parseTimer 与 FT lovetime 两处口径都吃它。
+               卡片包装层与 .lt-label 都不许挂 timer 类（LT-01 断言 div.timer 恰为 3 个）。 *@
+            <div class="timer timer-display"><span class="lt-days">@elapsedTimes["meet"].Days</span><span class="lt-sep"> 天, </span><span class="lt-clock">@elapsedTimes["meet"].ClockRest</span></div>
+            <div class="timer-calendar">@elapsedTimes["meet"].CalendarText</div>
+        </div>
 
-<div class="timer timer-display">我们相爱已经过去了：@elapsedTimes["love"].ElapsedTime</div>
-<div class="timer-calendar">@elapsedTimes["love"].CalendarText</div>
+        <div class="lt-card">
+            <div class="lt-scan"></div>
+            <div class="lt-label">我们相爱已经过去了</div>
+            <div class="timer timer-display"><span class="lt-days">@elapsedTimes["love"].Days</span><span class="lt-sep"> 天, </span><span class="lt-clock">@elapsedTimes["love"].ClockRest</span></div>
+            <div class="timer-calendar">@elapsedTimes["love"].CalendarText</div>
+        </div>
 
-<div class="timer timer-display">我们步入婚姻已经过去了：@elapsedTimes["married"].ElapsedTime</div>
-<div class="timer-calendar">@elapsedTimes["married"].CalendarText</div>
+        <div class="lt-card">
+            <div class="lt-scan"></div>
+            <div class="lt-label">我们步入婚姻已经过去了</div>
+            <div class="timer timer-display"><span class="lt-days">@elapsedTimes["married"].Days</span><span class="lt-sep"> 天, </span><span class="lt-clock">@elapsedTimes["married"].ClockRest</span></div>
+            <div class="timer-calendar">@elapsedTimes["married"].CalendarText</div>
+        </div>
+    </div>
 
-<h2>输入你的时间节点和想要计算的类型</h2>
+    <h2>输入你的时间节点和想要计算的类型</h2>
 
-<div class="date-bar">
+    <div class="date-bar">
     <!-- 年份 -->
     <FluentSelect TOption="string"
                   Label="年份："
@@ -58,34 +79,37 @@
             <FluentOption Value="@d">@d</FluentOption>
         }
     </FluentSelect>
+    </div>
+
+    <FluentStack Horizontal="true"
+                 HorizontalGap="20"
+                 Wrap="true"
+                 Style="justify-content:center; padding: 10px;">
+        <FluentButton class="timer" OnClick="@(() => ApplyCustomDate("meet"))">计算相识时间</FluentButton>
+        <FluentButton class="timer" OnClick="@(() => ApplyCustomDate("love"))">计算恋爱时间</FluentButton>
+        <FluentButton class="timer" OnClick="@(() => ApplyCustomDate("married"))">计算结婚时间</FluentButton>
+    </FluentStack>
+
+    @* P1：自选日期会覆盖顶部对应那一行的锚点，提供一键还原内置纪念日 *@
+    <div class="love-reset-bar">
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => ResetAnchor("meet"))">恢复相识默认</FluentButton>
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => ResetAnchor("love"))">恢复恋爱默认</FluentButton>
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => ResetAnchor("married"))">恢复结婚默认</FluentButton>
+    </div>
+
+    @if (!string.IsNullOrEmpty(validationMessage))
+    {
+        <div class="love-validation-tip">@validationMessage</div>
+    }
 </div>
-
-<FluentStack Horizontal="true"
-             HorizontalGap="20"
-             Wrap="true"
-             Style="justify-content:center; padding: 10px;">
-    <FluentButton class="timer" OnClick="@(() => ApplyCustomDate("meet"))">计算相识时间</FluentButton>
-    <FluentButton class="timer" OnClick="@(() => ApplyCustomDate("love"))">计算恋爱时间</FluentButton>
-    <FluentButton class="timer" OnClick="@(() => ApplyCustomDate("married"))">计算结婚时间</FluentButton>
-</FluentStack>
-
-@* P1：自选日期会覆盖顶部对应那一行的锚点，提供一键还原内置纪念日 *@
-<div class="love-reset-bar">
-    <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => ResetAnchor("meet"))">恢复相识默认</FluentButton>
-    <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => ResetAnchor("love"))">恢复恋爱默认</FluentButton>
-    <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => ResetAnchor("married"))">恢复结婚默认</FluentButton>
-</div>
-
-@if (!string.IsNullOrEmpty(validationMessage))
-{
-    <div class="love-validation-tip">@validationMessage</div>
-}
 
 @code {
     private sealed class ElapsedTimeInfo
     {
-        public string ElapsedTime { get; set; } = string.Empty;    // 主行：天/时/分/秒
+        public string ElapsedTime { get; set; } = string.Empty;    // 主行：天/时/分/秒（完整串，逐字保留，FT/其他引用零涟漪）
         public string CalendarText { get; set; } = string.Empty;   // 副行：日历口径的年月天
+        public int Days { get; set; }                             // 主行左段：大号渐变天数
+        public string ClockRest { get; set; } = string.Empty;     // 主行右段："{H} 小时, {M} 分钟, {S} 秒"
     }
 
     private readonly Dictionary<string, ElapsedTimeInfo> elapsedTimes = new()
@@ -317,8 +341,12 @@
         }
 
         var info = elapsedTimes[type];
-        info.ElapsedTime =
-            $"{elapsed.Days} 天, {elapsed.Hours} 小时, {elapsed.Minutes} 分钟, {elapsed.Seconds} 秒";
+
+        // 拆段只为换样式：ClockRest 是主行的右段，ElapsedTime 由它拼回原串。
+        // 拼接而不是两处各写一遍 —— 否则"主行 textContent 与现字符串逐字一致"退化成人工约定。
+        info.Days = elapsed.Days;
+        info.ClockRest = $"{elapsed.Hours} 小时, {elapsed.Minutes} 分钟, {elapsed.Seconds} 秒";
+        info.ElapsedTime = $"{elapsed.Days} 天, {info.ClockRest}";
 
         // 日历换算用未 clamp 的 (anchor, now)：anchor 恒为零点、now 含时分秒，now < anchor 时方法内兜底
         var (y, m, d) = CalendarElapsed(anchor, now);
@@ -435,35 +463,397 @@
 }
 
 <style>
-    /* 副行：与上一条主行构成一个视觉块（桌面端主行下边距 20px → −14 ≈ 6px 间隔） */
-    .timer-calendar {
-        text-align: center;
-        font-size: .85em;
-        color: #e48bfa;        /* 显式写：与 .timer 的 #e48bfa 对齐；`inherit` 会拿到 body 的 #886D68，不是想要的副行色 */
-        opacity: .65;
-        line-height: 1.4;
-        margin: -14px 0 12px;
+    /* ================= H-026 霓虹科技舞台（方案 A）=================
+       全部样式写在这里，site.css 零改动；靠 .lt-stage 前缀把特异性抬到 (0,2,0)+，
+       压过 site.css 的 .timer / .timer-display / .timer:hover（同为 (0,2,0) 时靠源码顺序，页面内 style 在 head 之后）。
+       razor 内的 at-rule 一律双写（@@media / @@keyframes）。 */
+    .lt-stage {
+        --lt-bg: #05070f;
+        --lt-cyan: #22d3ee;
+        --lt-violet: #a78bfa;
+        --lt-pink: #f472b6;
+        --lt-text: #e2e8f0;
+        --lt-dim: #94a3b8;
+        --lt-grid: rgba(56, 189, 248, .05);
+        position: relative;
+        margin: 0 auto 24px;
+        padding: 30px 24px 26px;
+        border-radius: 18px;
+        background: var(--lt-bg);
+        color: var(--lt-text);
+        /* ⚠ 绝不能 overflow:hidden —— FluentSelect 的弹出列表是宿主的 absolute 子节点，会被裁掉 */
     }
 
-    /* 该断点 .timer-display 的 margin 是 8px */
-    @@media (max-width: 520px) {
-        .timer-calendar {
-            margin: -4px 0 10px;
+    /* HUD 网格底纹：径向渐隐，边缘自然消隐，因此无需裁切 */
+    .lt-stage::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        border-radius: 18px;
+        background:
+            linear-gradient(var(--lt-grid) 1px, transparent 1px),
+            linear-gradient(90deg, var(--lt-grid) 1px, transparent 1px);
+        background-size: 44px 44px;
+        -webkit-mask-image: radial-gradient(ellipse 90% 70% at 50% 30%, #000 30%, transparent 75%);
+        mask-image: radial-gradient(ellipse 90% 70% at 50% 30%, #000 30%, transparent 75%);
+    }
+
+    .lt-stage > * {
+        position: relative;
+        z-index: 1;
+    }
+
+    /* ---------- 标题 ---------- */
+    .lt-stage .lt-title {
+        margin: 2px 0 8px;
+        text-align: center;
+        font-size: 32px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        background: linear-gradient(90deg, var(--lt-cyan), var(--lt-violet), var(--lt-pink));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 0 18px rgba(56, 189, 248, .35));
+    }
+
+    .lt-stage .lt-subtitle {
+        margin-bottom: 24px;
+        text-align: center;
+        font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+        font-size: 12px;
+        letter-spacing: 4px;
+        color: #38bdf8;
+        opacity: .65;
+    }
+
+    /* ---------- 卡片 ---------- */
+    .lt-stage .lt-cards {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        max-width: 640px;
+        margin: 0 auto 24px;
+    }
+
+    .lt-stage .lt-card {
+        position: relative;
+        padding: 22px 26px 18px;
+        text-align: left;              /* body 是 center，霓虹卡片按 HUD 习惯左对齐 */
+        border-radius: 14px;
+        border: 1px solid rgba(56, 189, 248, .22);
+        background: rgba(13, 20, 38, .72);
+        box-shadow: 0 0 24px rgba(34, 211, 238, .08), inset 0 0 40px rgba(34, 211, 238, .04);
+        overflow: hidden;              /* 扫描线要裁在卡片内（卡片内没有下拉，安全） */
+    }
+
+    /* 左上 / 右下对角 HUD 括号 */
+    .lt-stage .lt-card::before,
+    .lt-stage .lt-card::after {
+        content: "";
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        pointer-events: none;
+    }
+
+    .lt-stage .lt-card::before {
+        top: 8px;
+        left: 8px;
+        border-top: 2px solid var(--lt-cyan);
+        border-left: 2px solid var(--lt-cyan);
+    }
+
+    .lt-stage .lt-card::after {
+        bottom: 8px;
+        right: 8px;
+        border-bottom: 2px solid var(--lt-pink);
+        border-right: 2px solid var(--lt-pink);
+    }
+
+    .lt-stage .lt-scan {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 1px;
+        pointer-events: none;
+        background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .5), transparent);
+        animation: lt-scan 5s linear infinite;
+    }
+
+    @@keyframes lt-scan {
+        0%   { top: 0;    opacity: 0; }
+        10%  {            opacity: 1; }
+        90%  {            opacity: 1; }
+        100% { top: 100%; opacity: 0; }
+    }
+
+    /* 无障碍兜底：偏好减少动效时停掉扫描线（同时也让 e2e 的"0 动画"类环境更干净） */
+    @@media (prefers-reduced-motion: reduce) {
+        .lt-stage .lt-scan {
+            animation: none;
         }
     }
 
-    .love-validation-tip {
-        margin-top: 8px;
-        text-align: center;
-        font-size: .9em;
-        color: #d83b01;
+    /* ---------- 卡片内的三行 ---------- */
+    .lt-stage .lt-label {
+        margin-bottom: 10px;
+        font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+        font-size: 12.5px;
+        letter-spacing: 2px;
+        color: #7dd3fc;
     }
 
-    .love-reset-bar {
+    .lt-stage .lt-label::before {
+        content: "// ";
+        color: #475569;
+    }
+
+    /* 主行：还原成 flex 行，清掉 site.css 给的边框/固定高/灰底。
+       子段顺序与间距都不影响 textContent（parseTimer 读的是 DOM 文本，不是视觉行）。 */
+    .lt-stage div.timer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: flex-start;
+        gap: 2px 10px;
+        height: auto;
+        min-height: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        color: var(--lt-text);
+        font-size: 1em;
+        transition: none;
+    }
+
+    /* 同特异性对抗：site.css 的 .timer:hover 是 (0,2,0)，这里抬到 (0,3,0) 稳赢 */
+    .lt-stage div.timer:hover {
+        background: none;
+    }
+
+    .lt-stage .lt-days {
+        font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+        font-size: 46px;
+        font-weight: 700;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        color: var(--lt-cyan);          /* 降级兜底：background-clip 不被支持时至少是青色 */
+        background: linear-gradient(100deg, var(--lt-cyan) 0%, var(--lt-violet) 78%, var(--lt-pink) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        color: transparent;
+        text-shadow: 0 0 30px rgba(34, 211, 238, .25);
+    }
+
+    .lt-stage .lt-sep {
+        font-size: 15px;
+        color: var(--lt-dim);
+        white-space: nowrap;
+    }
+
+    /* 洋红数码钟胶囊。刻意不写 white-space:nowrap：320px 下这串 11 个全角字符放不进一行，
+       强制不换行会变成横向溢出（FT-12 / LT-30 都查 scrollWidth）。 */
+    .lt-stage .lt-clock {
+        font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+        font-size: 21px;
+        letter-spacing: 1px;
+        font-variant-numeric: tabular-nums;
+        color: var(--lt-pink);
+        padding: 4px 12px;
+        border: 1px solid rgba(244, 114, 182, .35);
+        border-radius: 8px;
+        background: rgba(244, 114, 182, .07);
+        text-shadow: 0 0 12px rgba(244, 114, 182, .5);
+    }
+
+    /* 副行：卡片化后不再需要 -14px 上提（那是为贴旧圆角框做的），改为常规间距 */
+    .lt-stage .timer-calendar {
+        margin: 0;
+        text-align: left;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--lt-dim);
+        opacity: 1;
+    }
+
+    /* ---------- 表单 ---------- */
+    .lt-stage h2 {
+        margin: 0 0 14px;
+        text-align: center;
+        font-size: 15px;
+        font-weight: 400;
+        letter-spacing: 1px;
+        color: var(--lt-dim);
+    }
+
+    .lt-stage .date-bar {
+        margin-bottom: 6px;
+        gap: .6rem;
+    }
+
+    /* 下拉：暗化要**两层**才够 ——
+       ① design token（--neutral-*) 只改得到文字色，control 的背景是 FAST 内部
+          `linear-gradient(#fff,#fff)`，不吃 --neutral-fill-input-rest；
+       ② 真正的底色必须用 ::part(control) / ::part(listbox) 从外部覆盖。
+       弹层（listbox）默认白底 + 我们的浅色字 = 白底浅字看不清，必须一起改。 */
+    .lt-stage fluent-select {
+        --neutral-fill-input-rest: rgba(13, 20, 38, .85);
+        --neutral-foreground-rest: #cbd5e1;
+        --neutral-foreground-hint: #7c8db0;
+    }
+
+    .lt-stage fluent-select::part(control) {
+        background: rgba(13, 20, 38, .85);
+        border: 1px solid rgba(56, 189, 248, .3);
+        border-radius: 6px;
+        color: #cbd5e1;
+    }
+
+    /* 字段名（"年份：/月份：/日期："）：FluentSelect 把 label 渲染成 **兄弟节点**
+       （一个 class 为 fluent-input-label 的 label 元素），不是 fluent-select 的子元素，
+       所以选择器必须挂在 .lt-stage 下、按类命中，不能写成"fluent-select 的后代 label"。
+       ⚠ CSS 注释里别写尖括号标签名 —— Razor 会把它当真实标签解析并报 RZ9980。 */
+    .lt-stage .fluent-input-label {
+        color: #7c8db0;
+    }
+
+    /* 展开的选项列表刻意保持 FluentUI 默认观感（白底黑字）。
+       试过暗化：listbox 的 ::part 能改，但 77 个选项各自的填充来自 option shadow 内部，
+       外部既没有 part 也不吃 --fill-color，硬改得到的是"深色边框 + 白色选项条"的半吊子。
+       另外 option 的 --neutral-foreground-rest 也不生效，改成浅色字反而变成白底浅字不可读。
+       ⇒ 收起态霓虹、展开态原生，是这份方案里唯一"既好看又能用"的取法。 */
+
+    /* 计算按钮：幽灵化。宿主上的 background/border/margin 由内部 part(control) 覆盖，故两处都要清；
+       margin:0 是必须的 —— site.css 的 .timer{margin:20px} 也会命中 fluent-button.timer，
+       加上 stack 的 gap 20 之后每个按钮变 162px 宽，窄屏就只能一行一个。 */
+    .lt-stage fluent-button.timer {
+        height: auto;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #7dd3fc;
+        --accent-fill-rest: transparent;
+        --accent-fill-hover: rgba(34, 211, 238, .14);
+        --accent-fill-active: rgba(34, 211, 238, .2);
+        --accent-foreground-rest: #7dd3fc;
+        --accent-foreground-cut-rest: #7dd3fc;
+        --accent-stroke-control-rest: rgba(56, 189, 248, .4);
+    }
+
+    .lt-stage fluent-button.timer:hover {
+        background: none;
+    }
+
+    .lt-stage fluent-button.timer::part(control) {
+        padding: 9px 18px;
+        border: 1px solid rgba(56, 189, 248, .4);
+        border-radius: 8px;
+        background: linear-gradient(135deg, rgba(34, 211, 238, .16), rgba(167, 139, 250, .16));
+        color: #7dd3fc;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        font-size: 14px;
+        font-weight: 400;
+        transition: box-shadow .2s ease, border-color .2s ease;
+    }
+
+    .lt-stage fluent-button.timer::part(control):hover {
+        border-color: rgba(56, 189, 248, .65);
+        box-shadow: 0 0 16px rgba(34, 211, 238, .3);
+    }
+
+    .lt-stage .love-reset-bar {
         display: flex;
         gap: .5rem;
         justify-content: center;
         flex-wrap: wrap;
-        margin-top: 4px;
+        margin-top: 10px;
+    }
+
+    /* 恢复默认条：弱化为暗灰，不与主按钮争注意力 */
+    .lt-stage .love-reset-bar fluent-button {
+        color: #64748b;
+    }
+
+    .lt-stage .love-reset-bar fluent-button::part(control) {
+        padding: 4px 10px;
+        border: 0;
+        background: none;
+        color: #64748b;
+        font-size: 12.5px;
+    }
+
+    .lt-stage .love-reset-bar fluent-button::part(control):hover {
+        color: #94a3b8;
+        text-decoration: underline;
+    }
+
+    /* 校验提示：深色底上 #d83b01 对比度不足，改浅红 */
+    .lt-stage .love-validation-tip {
+        margin-top: 10px;
+        text-align: center;
+        font-size: .9em;
+        color: #fca5a5;
+    }
+
+    /* ---------- 窄屏（D-12 沿用 520 断点）---------- */
+    @@media (max-width: 520px) {
+        .lt-stage {
+            padding: 20px 14px 20px;
+            border-radius: 14px;
+        }
+
+        .lt-stage .lt-title {
+            font-size: 24px;
+        }
+
+        .lt-stage .lt-subtitle {
+            margin-bottom: 18px;
+            font-size: 10px;
+            letter-spacing: 3px;
+        }
+
+        .lt-stage .lt-cards {
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        .lt-stage .lt-card {
+            padding: 16px 14px 14px;
+            border-radius: 12px;
+        }
+
+        /* 压过 site.css 同断点的 .timer-display{min-height:52px;padding:6px 16px;margin:8px auto} */
+        .lt-stage div.timer {
+            margin: 0 0 6px;
+            min-height: 0;
+            padding: 0;
+        }
+
+        .lt-stage .lt-days {
+            font-size: 34px;
+        }
+
+        .lt-stage .lt-sep {
+            font-size: 13px;
+        }
+
+        .lt-stage .lt-clock {
+            font-size: 15px;
+            letter-spacing: 0;
+            padding: 3px 8px;
+        }
+
+        .lt-stage h2 {
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
     }
 </style>
