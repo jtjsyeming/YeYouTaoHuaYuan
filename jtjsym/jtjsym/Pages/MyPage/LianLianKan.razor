@@ -246,8 +246,45 @@
 </div>
 
 <style>
+    /* ── 霓虹 HUD 令牌（《66》H-027 / C-127）────────────────────────────────
+       挂点是「含标题的公共选择器」而不是 `.llk-container` 一处（E2）：标记第 14 行的 h1.llk-title
+       在第 16 行的容器**之前**，是兄弟节点 ⇒ 只挂容器它继承不到，渐变字会退化成默认色。
+       也不能写 :root —— 组件样式块是全局的（《34》§4.3），写上去会漏到 2048 / 扫雷 / 五子棋。 */
+    .llk-container,
+    .llk-title {
+        --nk-bg: #05070f;                     /* 深空底：整页与面板同色，接缝看不出来 */
+        --nk-panel: #070b16;                  /* 面板亮一档，靠 1px 青描边分层次 */
+        --nk-text: #e2e8f0;                   /* 主文字，深底 11.01:1 / 遮罩玻璃上 9.9:1 */
+        --nk-sub: #a3b3c6;                    /* 次级文字，遮罩玻璃（最坏：压米纸牌）上 5.7:1 */
+        --nk-sky: #7dd3fc;                    /* 状态行，12.07:1 */
+        --nk-cyan: #22d3ee;                   /* 深底上的强调：状态行按钮字 / 扫描线 / 括号 / 连线，11.14:1 */
+        --nk-cyan-deep: #0891b2;              /* 画在**米纸牌**上的框（选中 / 放大镜）：米纸 3.15:1、深空 5.43:1 */
+        --nk-violet: #a78bfa;                 /* 只做渐变中段，不单独承载文字 */
+        --nk-pink: #f9a8d4;                   /* 深底/玻璃上的警示文字，遮罩玻璃上 6.8:1 */
+        --nk-rose: #db2777;                   /* 画在米纸牌上的虚线框（提示）：米纸 3.93:1 */
+        --nk-grid: rgba(56, 189, 248, .07);   /* HUD 网格，只做质感、不承载信息 */
+        --nk-line: rgba(56, 189, 248, .10);   /* 面板 1px 描边 */
+    }
+
+    /* 整页深色（E6，方案 A 的 V1 + V2）：**只在本页生效**，不污染其它页面。
+       body / .page / article 都没有背景色（MainLayout 里只有 .sidebar 有渐变）⇒ 这条能真的显出来
+       （预览图内容区左上实测 rgb(5,7,15) 佐证）。`.page` 是 body 的直接子元素、无背景，
+       所以不必逐层穿透；侧栏自带渐变，深底上反而更协调。
+       ⚠ 不靠 JS 加类：首帧就得对，否则预渲染 → 交互会白闪一下（LL-01 判的就是预渲染 HTML）。
+       ⚠ `:has()` 的降级是"面板深、页面仍白" —— 难看但不坏：面板本身不透明，
+         且所有文字色都走令牌，任何判据都不受影响（这是选 V1/V2 而不是"只深色卡片"的核心理由，
+         只深色卡片的话标题渐变必须放弃，那是 A 版最显眼的特征）。 */
+    body:has(.llk-container) {
+        background: #05070f;
+    }
+
     /* 类名统一 llk- 前缀：组件 style 块是全局的（《34》§4.3），不加前缀会与 2048/Tetris/扫雷 的类撞车 */
     .llk-container {
+        /* E1 的两条前提：面板与网格是**伪元素**、靠 `z-index:-1` 沉到内容下面。
+           `isolation:isolate` 让它只沉到**本容器**的底，不会掉到 body 背景后面（否则整块看不见）。
+           ⚠ 容器**不加 padding** —— 那会把棋盘从 366 挤到 342（格 21.00 → 19.50，LL-60 双红）。 */
+        position: relative;
+        isolation: isolate;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -261,6 +298,41 @@
            《63》C-121 起改成**有条件的** `margin: 8px -12px 0`：只在 `≥360 宽 且 ≥640 高` 上生效，
            320×568 与横屏手机仍然一格不动 —— 当年撤回的原因是"零余量"，不是"这个做法本身错"；
            390×844 的余量是 251.9px，吃掉 30px 还剩 222px。 */
+    }
+
+    /* 面板与 HUD 网格（E1）：**不用 padding 撑，用伪元素向外扩 12px** —— 两者的区别是"棋盘会不会变小"。
+       实测（390×844）：伪元素外扩后棋盘 366、格 21.00、文档宽 390 一个像素没动；
+       换成 `padding:0 12px` 则是 342 / 格 19.50（LL-60 的棋盘宽与格宽两条一起红）。
+       为什么不补 margin：容器已经靠 C-121 的 `margin:8px -12px 0` 吃到 −12，
+       再往外就顶到视口边 —— LL-60-不横向溢出的余量正好是 0（390 屏），一格都不能再多。
+       纵向 −14 是让 h1 与状态行落在面板里、不贴着边。
+       ⚠ 三条缺一不可：`position:absolute`（否则它会成为 flex/grid 的第一个子项，把 320 格全部挤歪一格）、
+         `z-index:-1`（沉到内容下面）、容器的 `isolation:isolate`（只沉到本容器底，别掉到 body 背景后）。 */
+    .llk-container::before,
+    .llk-container::after {
+        content: "";
+        position: absolute;
+        inset: -14px -12px;
+        z-index: -1;
+        border-radius: 18px;
+        pointer-events: none;
+    }
+
+    .llk-container::before {
+        background: var(--nk-panel);
+        box-shadow: inset 0 0 0 1px var(--nk-line),
+                    0 0 32px rgba(34, 211, 238, .10),
+                    0 0 64px rgba(167, 139, 250, .06);
+    }
+
+    /* 网格必须**单独一层**：与面板挤在同一个伪元素上时，径向 mask 会把面板的 1px 描边一起隐掉。 */
+    .llk-container::after {
+        background-image:
+            linear-gradient(to right, var(--nk-grid) 1px, transparent 1px),
+            linear-gradient(to bottom, var(--nk-grid) 1px, transparent 1px);
+        background-size: 44px 44px;
+        -webkit-mask-image: radial-gradient(ellipse 78% 70% at 50% 42%, #000 42%, transparent 100%);
+        mask-image: radial-gradient(ellipse 78% 70% at 50% 42%, #000 42%, transparent 100%);
     }
 
     .llk-status {
@@ -872,6 +944,284 @@
         .llk-board.llk-big {
             max-width: none;
             margin: 0;
+        }
+    }
+    /* ══════════════════════════════════════════════════════════════════════
+       霓虹 HUD 皮肤层（《66》H-027 / C-127）
+       这一层**只动颜色与伪元素，一个尺寸值都不动** —— 棋盘宽、格宽、gap、档位门槛、
+       全部媒体查询原样保留。所以 LL-56~61 的几何判据天然不受影响，这是本批"敢改皮"的前提。
+       深色化真正的坑不是"改一个底色"，而是"把每一处靠 body 默认色显色的文字逐处接管"：
+       body 的 color 是 #886D68（site.css 137 行），它在深底上只有 4.25:1 ——
+       漏掉任何一处，那一行字就变成深底深字。下面按"漏了就看不见"的顺序逐处接管。
+       ══════════════════════════════════════════════════════════════════════ */
+
+    /* 标题渐变字（方案 A 的招牌）。必须配透明的字色，否则渐变被前景色盖住、只剩一块底色。
+       用 @@supports 包住：内核若不认 background-clip:text，退化成 --nk-text 的浅色字（11.01:1），
+       而不是"字全透明 ⇒ 标题消失"。字号与边距一个字不动，紧凑档那条 18px/22px 仍生效。 */
+    .llk-title {
+        color: var(--nk-text);
+    }
+
+    @@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+        .llk-title {
+            background-image: linear-gradient(92deg, var(--nk-cyan), var(--nk-violet) 62%, var(--nk-pink));
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 12px rgba(34, 211, 238, .35));
+        }
+    }
+
+    /* 状态行：body 默认色在深底上只有 4.25:1，必须显式给色。
+       `.llk-remain` 从朱砂换洋红 —— 它是"最后 60 秒"的提醒，朱砂在深底上只有 2.43:1，
+       同一条信息换一个能看见的颜色，语义（警示）不变。 */
+    .llk-stat {
+        color: var(--nk-sky);
+    }
+
+    .llk-remain {
+        color: var(--nk-pink);
+    }
+
+    /* 三个辅助按钮（F3）：**字色必须显式接管**。它们原本写 `color: inherit`，
+       只改底与描边的话字仍是 #886D68（4.25:1，正好卡在 4.5 线下）——
+       初版清单只写了"透明青底 + 青描边"，照抄就会漏掉这一条。 */
+    .llk-hint-btn,
+    .llk-flash-btn,
+    .llk-big-btn {
+        color: var(--nk-cyan);
+        background: rgba(34, 211, 238, .08);
+        border-color: rgba(34, 211, 238, .45);
+    }
+
+    /* disabled 保留"灰掉"的语义，只是把灰从 #9E9E9E 换成带蓝的冷灰（深底 7.5:1 → 仍在 4.5 以上）。 */
+    .llk-hint-btn:disabled,
+    .llk-flash-btn:disabled {
+        color: rgba(148, 163, 184, .55);
+        border-color: rgba(148, 163, 184, .30);
+        background: transparent;
+    }
+
+    /* 超大模式开关的"开着"态：原先靠朱砂描边区分，深底上那个红几乎看不见 ⇒ 换成青色实边 + 辉光。 */
+    .llk-big-btn[aria-pressed="true"] {
+        color: var(--nk-cyan);
+        border-color: var(--nk-cyan);
+        box-shadow: 0 0 10px rgba(34, 211, 238, .35);
+    }
+
+    /* 牌面：米纸底**不动**（#F3ECE1 是 24 张生肖点阵的画布，改它等于改素材），
+       只把描边换成冷灰、圆角收一档 —— 让"米纸牌浮在深空上"。
+       描边在两个分支里写法不同（基础档 inset 阴影 / 支持 aspect-ratio 的真边框），两条都盖。 */
+    .llk-cell {
+        box-shadow: inset 0 0 0 1px rgba(148, 163, 184, .28);
+        border-radius: 5px;
+    }
+
+    @@supports (aspect-ratio: 1) {
+        .llk-cell {
+            border: 1px solid rgba(148, 163, 184, .28);
+            box-shadow: none;
+        }
+    }
+
+    /* 黑块（点阵里的眼睛与鼻子）：朱褐 → 深空。它必须比面板**更暗**才读得成"洞"。
+       ⚠ `background-image: none` 不能省 —— 黑块不带 sprite 坐标，砍不干净会从左上角露出一张脸。 */
+    .llk-cell.is-block {
+        background-image: none;
+        background-color: #1E293B;
+        border: 0;
+        box-shadow: inset 0 0 0 1px rgba(100, 116, 139, .38), inset 0 -3px 6px rgba(0, 0, 0, .55);
+    }
+
+    /* 选中：朱砂 → 青。深空底色是冷调，朱砂在它上面几乎读不出"选中"。
+       ⚠ 框色用 **--nk-cyan-deep 而不是 --nk-cyan**：这条 3px 框画在**米纸牌**上（offset −3 是向内缩），
+         而亮青 #22d3ee 压在米纸 #F3ECE1 上只有 **1.46:1** —— 实测会发现"选中框几乎看不见"。
+         深青 #0891b2 在米纸上是 3.15:1、在深空上是 5.43:1，两头都够。
+         辉光仍用亮青：它落在盘子之间的深色缝隙与面板上，正好需要亮。
+       `outline-offset: -3px` 不动（负值是"向内缩"，与 15px 的紧凑档格宽配套，改正值会压到脸）。 */
+    .llk-cell.is-selected {
+        outline-color: var(--nk-cyan-deep);
+        box-shadow: 0 0 14px rgba(34, 211, 238, .55), inset 0 0 12px rgba(34, 211, 238, .25);
+        animation: llk-nk-pulse 1.2s ease-in-out infinite;
+    }
+
+    /* 提示：朱砂虚线 → 玫红虚线（与"选中是青"区分得更开：色相不同、线型不同、粗细不同）。
+       ⚠ 同样按"画在米纸牌上"选色：亮粉压在米纸上只有 1.55:1，深玫红 #db2777 是 3.93:1。
+       ⚠ 还必须改**关键帧** —— 动画在跑时会盖掉静态的 outline-color（原关键帧写的就是朱砂）。 */
+    .llk-cell.is-hint {
+        outline-color: var(--nk-rose);
+    }
+
+    @@keyframes llk-hint-breathe {
+        0%, 100% { outline-color: var(--nk-rose); }
+        50% { outline-color: rgba(219, 39, 119, .35); }
+    }
+
+    @@keyframes llk-nk-pulse {
+        0%, 100% { outline-color: var(--nk-cyan-deep); }
+        50% { outline-color: rgba(8, 145, 178, .55); }
+    }
+
+    /* 遮罩：白玻璃 → 深玻璃 + 模糊。
+       合成底实测两种：压在空格上是 **rgb(12,18,36)**、压在米纸牌上是 **rgb(24,29,46)**
+       （6px 的 blur 把牌的米纸色与周围空格平均了，所以比"理论压牌值 rgb(41,46,60)"更暗 ——
+       这一点与直觉相反，但正因如此 alpha 保持方案的 .88 就够：最坏的牌面位置，
+       --nk-sub 也有 6.5:1、--nk-pink 有 9.3:1）。
+       `z-index: 2` 顺带修掉两个既有隐患：1px 青扫描线（z-index 1）不再扫在遮罩上；
+       放大镜（无 z-index）也不再浮在通关遮罩之上。 */
+    .llk-overlay {
+        background: rgba(13, 20, 38, .88);
+        -webkit-backdrop-filter: blur(6px);
+        backdrop-filter: blur(6px);
+        box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .22);
+        z-index: 2;
+    }
+
+    /* 遮罩标题（F2，初版清单漏了）—— 它原本**没有 color**，继承 body 的 #886D68，
+       在深玻璃上只有 2.86:1，而 1.3rem 达不到"大字号"的 3:1 豁免（要 4.5）。
+       它承载「全部消除」「时间到」「连连看玩法」三个标题，是遮罩上最大的字。
+       ⚠ 它**在容器内**、令牌能继承到，所以直接用 --nk-text，不要照抄页标题那套渐变
+         （复制过去会让"时间到"变成彩色渐变大字，抢过页标题）。 */
+    .llk-overlay-title {
+        color: var(--nk-text);
+    }
+
+    /* 遮罩内正文 + 三条页面提示：一套色，全部从 #455a64（1.87:1）换到 --nk-sub（5.30:1）。
+       ⚠ 三条 tip 在遮罩**外面**、直接落在深页上（那里是 7.85:1），一并接管的理由是同族同色，
+         而不是"它们也需要 5.30" —— 初版 §4.5 说"正文 4 处"、表里只列了 3 处，差的就是这一组。 */
+    .llk-overlay-sub,
+    .llk-rules-line,
+    .llk-name-note,
+    .llk-resume-tip,
+    .llk-reshuffle-tip,
+    .llk-click-tip {
+        color: var(--nk-sub);
+    }
+
+    /* 朱砂 → 洋红（2.43:1 → 5.13:1）。
+       `.llk-name-error` 是 F1：它就是「提交失败：纪录只保存在本机」，D-43「失败不能静默」的
+       **唯一**产品级出口，也是 LL-42 断言的那个节点。深玻璃上 2.43:1 等于没反馈 ——
+       比"不够好看"严重得多：它会让人以为点按钮没反应。 */
+    .llk-clear-note,
+    .llk-name-saved,
+    .llk-name-error {
+        color: var(--nk-pink);
+    }
+
+    /* 放大镜：描边换深青（它的底也是米纸 —— 亮青压上去 1.46:1 会看不见框），辉光用亮青。
+       机制 / 48px / 背景公式一个字都不动 —— 它是《63》C-124 刚验过的结构。 */
+    .llk-mag {
+        border-color: rgba(8, 145, 178, .85);
+        box-shadow: 0 0 14px rgba(34, 211, 238, .45), 0 2px 6px rgba(0, 0, 0, .45);
+    }
+
+    /* ── HUD 括号与扫描线（E3）──────────────────────────────────────────────
+       挂点**必须是 `.llk-board`**，不能挂 stage、也不能挂 wrap：
+       · 挂 stage：桌面 stage 宽 = 容器宽（收口前 1094），盘 636 ⇒ 括号离盘 229px、落在屏幕边上；
+       · 挂 wrap：超大模式 wrap 是滚动容器，绝对层按"滚动可视框"定位 ⇒ 横滚 72px 后右侧 144px 没有线
+         （与 P-170 是同一个机制、同一类错）。
+       挂 board 则 `inset:0` 与盘严格重合，且不产生 scrollWidth 增量 —— LL-61-居中 仍是 72。
+       ⚠ 两条都必须 `position:absolute`：`.llk-board` 是 grid，伪元素不脱流会占掉第一格，
+         把 320 个格子整体挤歪一格（症状是所有方块错位、data-idx 全对不上）。 */
+    .llk-board::before,
+    .llk-board::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;                     /* 压得住格子（auto），压不过 .is-shuffle-fly（2） */
+        pointer-events: none;
+    }
+
+    /* ⚠ 裁剪**只能加在 `.llk-board` 上，不能加在 stage 上**：
+       · board 里只有 320 个格子与连线 SVG（放大镜、三个遮罩都在 stage 上）⇒ 裁它不误伤；
+       · stage 一旦加 overflow:hidden，会把放大镜与遮罩的圆角一起裁掉（那条注释明确禁止）。
+       不裁的后果是**页面能滚动**：扫描线用 translateY 扫过整块板，transform 的视觉溢出
+       会计入 scrollable overflow area —— 实测 1400×1000 的文档高从 1000 涨到 **1124**，
+       LL-56/57/58 的"不溢出"当场全红。这是本轮唯一一个"改皮肤改出了布局后果"的地方。
+       唯一的视觉代价：连线 SVG 的拐点圆在贴盘边时会少露 1~3px（`overflow:visible` 就是给它的）——
+       而 EDGE 已经把线本身钳在盘内，所以只是一点圆角缺口，不影响任何判据。 */
+    .llk-board {
+        overflow: hidden;
+    }
+
+    /* 括号：四层线性渐变拼出"左上青 / 右下洋红"两个 L 角（1px 线 + 18px 长），零额外节点。 */
+    .llk-board::before {
+        background-image:
+            linear-gradient(to right, var(--nk-cyan), var(--nk-cyan)),
+            linear-gradient(to bottom, var(--nk-cyan), var(--nk-cyan)),
+            linear-gradient(to right, var(--nk-pink), var(--nk-pink)),
+            linear-gradient(to bottom, var(--nk-pink), var(--nk-pink));
+        background-repeat: no-repeat;
+        background-size: 18px 1px, 1px 18px, 18px 1px, 1px 18px;
+        background-position: left top, left top, right bottom, right bottom;
+        opacity: .85;
+    }
+
+    /* 扫描线：一条 3px 青线自顶向下 5s 循环（高度 100% 的透明层 + 顶部 3px 的渐变带）。
+       用 transform 而不是 top 动画：top 每帧触发布局，而这条线是常驻动画；
+       百分比 translateY 相对**自身**高度（= 板高，因为 inset:0）⇒ 正好从顶扫到底。
+       不靠 overflow 裁剪 —— `.llk-board-stage` 的注释明确禁止给那一层加 overflow:hidden。 */
+    .llk-board::after {
+        background-image: linear-gradient(to bottom, rgba(34, 211, 238, 0), rgba(34, 211, 238, .55), rgba(34, 211, 238, 0));
+        background-repeat: no-repeat;
+        background-size: 100% 3px;
+        background-position: 0 0;
+        animation: llk-nk-scan 5s linear infinite;
+    }
+
+    @@keyframes llk-nk-scan {
+        0% { transform: translateY(0); opacity: 0; }
+        8% { opacity: .9; }
+        92% { opacity: .9; }
+        100% { transform: translateY(calc(100% - 3px)); opacity: 0; }
+    }
+
+    /* 减少动效：扫描线与选中脉冲都停（静态虚线框仍在，与原有一条同一口径）。 */
+    @@media (prefers-reduced-motion: reduce) {
+        .llk-board::after {
+            display: none;
+        }
+
+        .llk-cell.is-selected {
+            animation: none;
+        }
+    }
+
+    /* ── 桌面收口：让面板贴合棋盘（E4 + F6）────────────────────────────────
+       不改的后果：一块 1094 宽的黑板，中间只有 636 的盘，左右各空 229px。
+       ⚠ 后三条的触发条件必须与棋盘三档（上面 572 / 636 / 700 那三条）**逐字相同** ——
+         面板按宽给、棋盘按高给，就会出现"宽够、高不够"的机器上盘 384、面板 736、左右各空 176 的错配。
+       ⚠ 第一条**故意只有宽度门槛**：它要覆盖的正是"宽够高不够"的机器（1366×768、1024×768 平板横屏），
+         那恰恰是 F6 指出的场景 —— 只写 min-height:860 的话这两类机器仍然横跨整页。
+       ⚠ 基础档取 520 而不是"棋盘 + 56 = 440"：状态行自然宽度实测 **471.6px**
+         （用时 73 + 提示 65 + 闪现 83 + 最快 91 + 生肖 88 + 4 个 18px 间隔），440 会让它折成两行、
+         多出 22.8px —— 而 1366×768 的文档高正好等于视口高（768/768，零余量），
+         折行当场把页面顶出滚动条（LL-57-不溢出 会红）。520 留 48px，够"本关最快：87 秒"这类更长的内容。 */
+    @@media (min-width: 960px) {
+        .llk-container {
+            width: 100%;
+            max-width: 520px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+    }
+
+    @@media (min-width: 960px) and (min-height: 860px) {
+        .llk-container {
+            max-width: 628px;
+        }
+    }
+
+    @@media (min-width: 1040px) and (min-height: 940px) {
+        .llk-container {
+            max-width: 692px;
+        }
+    }
+
+    @@media (min-width: 1440px) and (min-height: 1040px) {
+        .llk-container {
+            max-width: 756px;
         }
     }
 </style>

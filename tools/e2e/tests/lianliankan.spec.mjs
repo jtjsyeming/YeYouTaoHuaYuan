@@ -2572,12 +2572,21 @@ test.describe('桌面分档放大（H-024 / C-120）', () => {
     // 反证（《62》§6.2 的常驻版）：把封顶值强设成桌面档。
     // 门槛若被删掉（只剩 min-width），真实用户在 1280×720 上看到的就是这 133px 溢出 ——
     // 而"坐标用例会红"那条推演是错的：连线是逐格实测的，放大后照样准。
+    // ⚠ 《66》C-127 起必须**同时放开容器**：E4/F6 的桌面收口给 `.llk-container` 加了
+    //   `max-width: 520px`，棋盘是 `width: 100%` ⇒ 只设棋盘的 max-width 会被容器宽兜住
+    //   （实际只有 520 而不是 572），溢出从 133 掉到 51，"门槛必要性"就失去区分度了
+    //   （2026-12-05 实测红报文：`强设 572 后纵向溢出 51px（应 ≥100）`）。
+    //   同时放开容器 = 回到"门槛被删"的真实世界：面板横跨整页、棋盘吃满 572。
     const forced = await page.evaluate(() => {
       const b = document.querySelector('.llk-board');
+      const c = document.querySelector('.llk-container');
       const de = document.documentElement;
+      const oldC = c.style.maxWidth;
+      c.style.maxWidth = 'none';
       b.style.maxWidth = '572px';
       const over = de.scrollHeight - de.clientHeight;
       b.style.maxWidth = '';
+      c.style.maxWidth = oldC;
       return over;
     });
     check('LL-58-门槛必要性', forced >= 100,
@@ -2814,5 +2823,218 @@ test.describe('手机图标放大（H-025）', () => {
     await expect.poll(async () => (await mag(page)).opacity, { timeout: 5000 }).toBe('0');
     const t2 = (await geom(page)).top;
     check('LL-62-取消后零位移', Math.abs(t2 - t0) <= 0.5, `取消后棋盘 top ${t2}（基准 ${t0}）`);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 霓虹 HUD（《66》H-027 / C-127）
+//
+// 这一批"只动颜色与伪元素"，所以判据也分两类：
+//   · 颜色类：**一律按算出来的对比度判，不比字符串**（P-172 的教训 —— 串比会被 CSS 归一化坑）；
+//   · 结构类：四个伪元素挂在哪个元素上，e2e 看不见（那是 FT-101 的事），
+//     这里只判"渲染结果对不对" —— 面板在、标题是渐变、框是青、线是双色。
+// ══════════════════════════════════════════════════════════════════════════════
+test.describe('霓虹 HUD（H-027 / C-127）', () => {
+  /** 皮肤探针：把本节要判的颜色一次性读回来（含 sRGB 相对亮度与 WCAG 对比度）。 */
+  const skin = page => page.evaluate(() => {
+    const rgba = s => (s.match(/-?[\d.]+/g) || []).map(Number);
+    const lin = v => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+    const lum = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    const over = (fg, bg) => {
+      const a = fg.length > 3 ? fg[3] : 1;
+      return [0, 1, 2].map(i => fg[i] * a + bg[i] * (1 - a));
+    };
+    const ratio = (a, b) => {
+      const la = lum(a), lb = lum(b);
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+    const q = s => document.querySelector(s);
+    const gcs = (el, p) => getComputedStyle(el, p || null);
+
+    const bodyBg = rgba(gcs(document.body).backgroundColor);
+    const cont = q('.llk-container');
+    const panelBg = rgba(gcs(cont, '::before').backgroundColor);
+    const title = gcs(q('.llk-title'));
+    const btn = rgba(gcs(q('.llk-hint-btn')).color);
+    const blkEl = q('.llk-cell.is-block');
+    const blkBg = blkEl ? rgba(gcs(blkEl).backgroundColor) : null;
+    const st = q('.llk-status').getBoundingClientRect();
+
+    // 遮罩最坏合成底：遮罩自身背景（含 alpha）叠在米纸牌 #F3ECE1 上。
+    // 实测压在牌上的位置是 rgb(24,29,46)（blur 把牌与空格平均了），比这个理论值更暗 ⇒ 用理论值算偏保守。
+    const ov = q('.llk-overlay');
+    const ovBg = ov ? rgba(gcs(ov).backgroundColor) : null;
+    const ovBase = ovBg ? over(ovBg, [243, 236, 225]) : null;
+
+    // 遮罩内文字：四类各自算比值。`.llk-name-error` 只有提交失败才渲染，
+    // 用**临时探针**读它的 computed color —— 探针必须插在 `.llk-container` 里，
+    // 因为令牌挂在容器上，插到 body 下会继承到 #886D68（那是"探针自己错了"，不是样式错）。
+    const probe = cls => {
+      const el = document.createElement('p');
+      el.className = cls;
+      el.textContent = 'x';
+      el.style.position = 'absolute';
+      el.style.left = '-9999px';
+      cont.appendChild(el);
+      const c = rgba(gcs(el).color);
+      el.remove();
+      return c;
+    };
+    // 四类文字**全走探针**取色，不依赖"当下弹的是哪一个遮罩"：
+    // 规则遮罩里没有 `.llk-overlay-sub`（那是通关/超时遮罩的），按实际节点取会在 rules 场景下 null 崩。
+    // 探针插在 `.llk-container` 里（令牌挂在容器上），读到的就是它们在遮罩里的 computed color。
+    const texts = ov ? {
+      title: probe('llk-overlay-title'),
+      sub: probe('llk-overlay-sub'),
+      rules: probe('llk-rules-line'),
+      error: probe('llk-name-error'),
+    } : null;
+    const textRatios = texts
+      ? Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, +ratio(v, ovBase).toFixed(2)]))
+      : null;
+
+    return {
+      bodyBg, bodyLum: +lum(bodyBg).toFixed(4),
+      panelBg, panelLum: +lum(panelBg).toFixed(4),
+      titleGradient: /linear-gradient/.test(title.backgroundImage),
+      titleClip: (title.backgroundClip || title.webkitBackgroundClip || '').includes('text'),
+      titleColor: title.color,
+      btn, btnCyan: btn[2] - btn[0] > 40 && btn[1] - btn[0] > 30,
+      blkBg, blkLum: blkBg ? +lum(blkBg).toFixed(4) : null,
+      blkCooler: blkBg ? blkBg[2] > blkBg[0] : false,
+      statusH: +st.height.toFixed(1),
+      ovAlpha: ovBg ? (ovBg.length > 3 ? ovBg[3] : 1) : null,
+      ovBase,
+      textRatios,
+    };
+  });
+
+  /** 选中的格：挑一个 `col > 0 && row > 0` 的（P-172 的纪律：只避开原点会漏掉整条轴）。 */
+  const pickCell = page => page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.llk-cell[data-face]')];
+    const pos = c => {
+      const s = c.getAttribute('style') || '';
+      const m = (re) => (s.match(re) || [])[1];
+      return [Number(m(/--c:\s*(-?\d+)/)), Number(m(/--r:\s*(-?\d+)/))];
+    };
+    const hit = cells.find(c => { const [col, row] = pos(c); return col > 0 && row > 0; })
+      || cells.find(c => { const [col, row] = pos(c); return col !== 0 || row !== 0; })
+      || cells[0];
+    return hit ? Number(hit.getAttribute('data-idx')) : -1;
+  });
+
+  /** 当前连线的 stroke 与模式。 */
+  const lineStroke = page => page.evaluate(() => {
+    const l = document.querySelector('polyline[data-llk-mode]');
+    return l ? { mode: l.getAttribute('data-llk-mode'), stroke: l.getAttribute('stroke') } : null;
+  });
+
+  /** 几何：容器、棋盘、状态行高度、文档溢出。 */
+  const geom2 = page => page.evaluate(() => {
+    const c = document.querySelector('.llk-container').getBoundingClientRect();
+    const b = document.querySelector('.llk-board').getBoundingClientRect();
+    const st = document.querySelector('.llk-status').getBoundingClientRect();
+    return {
+      contW: +c.width.toFixed(1), boardW: +b.width.toFixed(1),
+      statusH: +st.height.toFixed(1),
+      docH: document.documentElement.scrollHeight, innerH: window.innerHeight,
+      docW: document.documentElement.scrollWidth, innerW: window.innerWidth,
+    };
+  });
+
+  test('LL-64 霓虹皮肤：深底+面板、标题渐变、青框、遮罩文字 ≥4.5、桌面收口、连线双色（C-127）', async ({ page }) => {
+    // ── 段一：手机 390 的皮肤 ──────────────────────────────────────────────
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openLlk(page);
+    const s = await skin(page);
+
+    check('LL-64-整页深底', s.bodyLum <= 0.02, `body 背景亮度 ${s.bodyLum}（rgb(${s.bodyBg.join(',')})；>0.02 说明 body:has 没生效）`);
+    check('LL-64-面板更亮一档', s.panelLum > s.bodyLum && s.panelLum <= 0.03,
+      `面板亮度 ${s.panelLum} vs 页面 ${s.bodyLum}（面板要比页面亮一点点，否则看不出层次）`);
+    check('LL-64-标题渐变', s.titleGradient && s.titleClip,
+      `background-image=${s.titleGradient} / clip=${s.titleClip}（标题必须是渐变裁字，不是单色）`);
+    // F3：三个辅助按钮原本 `color: inherit`，只改底与描边会让字仍是 #886D68
+    check('LL-64-按钮青字', s.btnCyan, `按钮字色 rgb(${s.btn.join(',')})（应是青色系；灰褐说明 color:inherit 没接管）`);
+    // 黑块：比面板更暗、且偏冷（深空），不是原来的朱褐 #3A3129
+    check('LL-64-黑块深空', s.blkLum !== null && s.blkLum <= 0.03 && s.blkCooler,
+      `黑块 rgb(${(s.blkBg || []).join(',')}) 亮度 ${s.blkLum}（应 ≤0.03 且蓝分量>红分量）`);
+
+    // 选中框：青色系（深青 #0891b2 —— 它画在米纸牌上，亮青在米纸上只有 1.46:1 会看不见）
+    const cellIdx = await pickCell(page);
+    await page.locator(`.llk-cell[data-idx="${cellIdx}"]`).click();
+    await expect.poll(() => page.locator('.llk-cell.is-selected').count(), { timeout: 5000 }).toBe(1);
+    const oc = await page.evaluate(() => (getComputedStyle(document.querySelector('.llk-cell.is-selected')).outlineColor.match(/-?[\d.]+/g) || []).map(Number));
+    // 注释在 CSS 里，这里只判"青系"，判具体数值会被 P-172 那类归一化坑死；动画期间 alpha 还会变
+    check('LL-64-选中青框', oc[2] - oc[0] > 80 && oc[1] - oc[0] > 60,
+      `选中 outline rgb(${oc.join(',')})（应青色系；179,66,60 = 还是旧朱砂）`);
+
+    // ⚠ 这里**不判**状态行行数：手机 390 上它本来就是两行 —— 内容自然宽实测 471.6 > 容器 366，
+    //   这是状态行从 H-015 起就有的样子，不是缺陷。行数判据只对桌面有意义（段三）。
+
+    // ── 段二：遮罩文字可读性（按 WCAG 比值判，不比色值） ────────────────────
+    await page.evaluate(() => localStorage.removeItem('jtjsym.llk.rulesSeen'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.Blazor, null, { timeout: 15000 }).catch(() => {});
+    await sleep(1400);
+    const ov = await skin(page);
+    check('LL-64-遮罩存在', ov.textRatios !== null, '规则遮罩没弹出来（清 rulesSeen 后应首访必弹）');
+    if (ov.textRatios) {
+      // F1 / F2 就是"初版清单漏掉"的两处：.llk-name-error（提交失败唯一出口）与遮罩标题
+      for (const k of ['title', 'sub', 'rules', 'error']) {
+        check(`LL-64-遮罩文字-${k}`, ov.textRatios[k] >= 4.5,
+          `对比度 ${ov.textRatios[k]}:1（应 ≥4.5；底 = 遮罩叠米纸牌 rgb(${(ov.ovBase || []).map(v => Math.round(v)).join(',')})）`);
+      }
+    }
+
+    // ── 段三：桌面收口（E4 + F6） ─────────────────────────────────────────
+    // 1366×768 是"宽够、高不够"的那类机器：棋盘停在基础档 384，面板若横跨整页就是 1060 宽。
+    for (const vp of [{ w: 1366, h: 768 }, { w: 1400, h: 1000 }]) {
+      await page.setViewportSize({ width: vp.w, height: vp.h });
+      await openLlk(page);
+      const g = await geom2(page);
+      // 每边余量 ≤ 70（基础档 520−384=136 ⇒ 每边 68；636 档 692−636=56 ⇒ 每边 28）。
+      // 不收口时 1366 那台是 1060−384=676 ⇒ 每边 338，这一条立刻红。
+      check(`LL-64-面板收口-${vp.w}`, g.contW - g.boardW <= 140,
+        `面板 ${g.contW} / 棋盘 ${g.boardW}（差 ${(g.contW - g.boardW).toFixed(0)}px，应 ≤140；实测旧值 676/229 每边）`);
+      check(`LL-64-不溢出-${vp.w}`, g.docH <= g.innerH + 1 && g.docW <= g.innerW + 1,
+        `文档 ${g.docW}×${g.docH} / 视口 ${g.innerW}×${g.innerH}（扫描线的 transform 溢出会撑高页面，真红过 1124/1000）`);
+      check(`LL-64-状态行单行-${vp.w}`, g.statusH <= 30, `状态行高 ${g.statusH}px（>30 = 折行）`);
+    }
+
+    // ── 段四：连线双色 ───────────────────────────────────────────────────
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openLlk(page);
+    // 成对闸：2 号 ×2 + 3 号 ×2（相邻一对用来画成功线，另一对留底不跳胜局）
+    await seedSession(page, {
+      cells: cellsWith([[idx(0, 0), 2], [idx(0, 1), 2], [idx(10, 0), 3], [idx(10, 1), 3]]),
+      elapsed: 6,
+    });
+    check('LL-64-造盘', (await readCells(page)).filter(v => v > 0).length === 4,
+      '块数不是 4：档被成对闸丢弃了，后面判的是真实每日盘');
+    await clickCell(page, idx(0, 0));
+    await clickCell(page, idx(0, 1));
+    await expect.poll(() => lineStroke(page).then(l => l?.mode ?? ''), { timeout: 4000 }).toBe('success');
+    const okLine = await lineStroke(page);
+    check('LL-64-成功线青', okLine.stroke === '#22d3ee',
+      `success 线 stroke=${okLine.stroke}（应 #22d3ee；#B3423C = 还是旧朱砂）`);
+
+    // 提示线（虚线）：造一个"同脸、有路但 >2 拐"的局面 —— 几何照抄 LL-17（黑块当墙）。
+    // ⚠ 不能图省事用"点两个不同脸的格"：那是 ④ 彻底没路，走的是 ClearLinesAsync，根本不画线。
+    const cells = boardOf(OBSTACLE);
+    const row0 = [1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11];
+    row0.forEach((f, c) => { cells[idx(0, c)] = f; });
+    [2, 3, 4, 5, 6].forEach((f, i) => { cells[idx(i + 1, 0)] = f; });
+    cells[idx(5, 5)] = 1;
+    for (let c = 6; c < COLS; c++) cells[idx(5, c)] = 0;
+
+    await seedSession(page, { cells, elapsed: 6 });
+    check('LL-64-造盘2', (await readCells(page)).filter(v => v > 0).length === 22,
+      '22 块的局面没造出来（成对闸丢弃 ⇒ 后面测的是每日盘）');
+    await clickCell(page, idx(0, 0));
+    await clickCell(page, idx(5, 5));
+    await expect.poll(() => lineStroke(page).then(l => l?.mode ?? ''), { timeout: 4000 }).toBe('hint');
+    const hintLine = await lineStroke(page);
+    check('LL-64-提示线洋红', hintLine.stroke === '#f472b6',
+      `hint 线 stroke=${hintLine.stroke}（应 #f472b6；两色相同说明 STROKE_HINT 那行覆盖没生效）`);
   });
 });

@@ -14,7 +14,12 @@
 //      而 scale 以格中心为原点 ⇒ 中心在任何缩放中间态都不动。
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const STROKE = '#B3423C';
+// 《66》H-027 / C-127：霓虹配色 —— "成了"走青、"提示"走洋红。
+// 深空底色下朱砂（旧值 #B3423C）只有 2.43:1，一条 2px 的线几乎看不见；青是 11.14:1。
+// ⚠ 只改颜色，WIDTH / DASH / ROWS / COLS 与三个 animate 全部原样 —— e2e 只锚
+//   `polyline[data-llk-mode]` 的结构，D-15 的常量镜像也不受影响。
+const STROKE = '#22d3ee';
+const STROKE_HINT = '#f472b6';
 const WIDTH = 2;
 const EDGE = WIDTH / 2;      // 线宽一半：钳到这个值，整条线正好落在盘内
 const DASH = 6;              // 一个 dash 周期 = 6 + 6；流动位移必须等于 2 * DASH
@@ -112,6 +117,13 @@ export function drawPath(boardSelector, points, mode) {
   svg.appendChild(line);
 
   const isHint = mode === 'hint';
+  // 《66》C-127：提示色在 isHint 算出之后**统一覆盖一行**，而不是去改上面那个
+  // `setAttribute('stroke', STROKE)` —— 那一行是两条路径共用的，改它就得再补一个三元，
+  // 而这里多一行既不影响 success 分支（不进入），也让"颜色只在一处决定"这件事更好读。
+  // ⚠ 不要写成"把上面那行改成 isHint ? STROKE_HINT : STROKE"：isHint 在它下面才算出来，
+  //   挪上去会让 107 行引用未声明的常量（TDZ 报错，整条线不画）。
+  if (isHint) line.setAttribute('stroke', STROKE_HINT);
+
   if (isHint) {
     // 虚线：与"成了"的实线一眼可分。dasharray 被虚线占用 ⇒ 不能再靠 dashoffset 做"描线生长"
     line.setAttribute('stroke-dasharray', `${DASH} ${DASH}`);
@@ -122,7 +134,7 @@ export function drawPath(boardSelector, points, mode) {
       bend.setAttribute('cx', String(pts[i][0]));
       bend.setAttribute('cy', String(pts[i][1]));
       bend.setAttribute('r', '4');
-      bend.setAttribute('fill', STROKE);
+      bend.setAttribute('fill', isHint ? STROKE_HINT : STROKE);
       bend.setAttribute('data-llk-bend', '1');
       svg.appendChild(bend);
     }
