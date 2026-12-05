@@ -2670,8 +2670,9 @@ test.describe('手机图标放大（H-025）', () => {
     check('LL-60-sprite尺寸', isPng && w === 768 && h === 512,
       `sprite ${w}×${h}（应 768×512；尺寸一变，background-size:600% 400% 与 --c/--r 全部失配）`);
 
-    // 归一化之后"每张脸一样大"：任取两格的 sprite 窗口占格率不可区分 —— 这里用"格宽一致"间接守，
-    // 真正的占格率判据在图本身（脚本 tools/assets/resprite-faces.mjs 自检）。
+    // 图**内容**是否完整不在这里判（e2e 只能看到尺寸）：D-44 的教训是"尺寸对了、图被裁成半个人"，
+    // 所以内容完整性交给 FT-99（24 格 bbox/ink/中横跨度逐格对基线，`tools/ft/cases/lianliankan/spritecontent.ft.mjs`）。
+    // 这里只守"改图不改公式"的前提：两层背景与 600% 400% 未被动过。
     check('LL-60-两层背景', await page.evaluate(() => {
       const cs = getComputedStyle(document.querySelector('.llk-cell'));
       return cs.backgroundSize.split(',').length === 2 && cs.backgroundSize.includes('600% 400%');
