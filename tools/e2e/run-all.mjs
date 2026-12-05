@@ -22,10 +22,10 @@
 //   npm run test:all                      # 单测 + 本入口
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { COUNT_FILE } from './reporters/count-reporter.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const POLL_MS = 15_000;
@@ -105,10 +105,11 @@ export async function main(args, cli = path.join(HERE, 'node_modules', 'playwrig
   // --list 只是收集用例，不该因为站点没起就被算成"站点中断"。
   const needSite = !args.includes('--list');
 
-  // 先删上一轮的记账文件：否则子进程若在写盘前就崩了，我们会读到**上一次**的 total/seen
-  // （可能是 101/101），把"这次一条没跑"判成绿。删不掉也不算错，后面有 total 校验兜着。
+  // 记账文件**每轮按父进程 PID 隔离**：固定一个文件会被另一轮（或被 --reporter 覆盖掉
+  // reporter 的本轮）读到旧账 —— 实测长跑末尾把短跑的 1/1 当成自己的计划数。
+  const countFile = path.join(os.tmpdir(), `jtjsym-pw-count-${process.pid}.json`);
   try {
-    fs.rmSync(COUNT_FILE, { force: true });
+    fs.rmSync(countFile, { force: true });
   } catch {
     /* ignore */
   }
@@ -123,7 +124,11 @@ export async function main(args, cli = path.join(HERE, 'node_modules', 'playwrig
   }
 
   // 用 `node cli.js` 而不是 `npx`：跨平台、不经 shell，参数里的正则与引号不会被再解释一遍。
-  const child = spawn(process.execPath, [cli, 'test', ...args], { cwd: HERE, stdio: 'inherit' });
+  const child = spawn(process.execPath, [cli, 'test', ...args], {
+    cwd: HERE,
+    stdio: 'inherit',
+    env: { ...process.env, PW_COUNT_FILE: countFile },
+  });
   const code = await new Promise(resolve => {
     child.on('close', c => resolve(c ?? 1));
     child.on('error', () => resolve(1));
@@ -134,7 +139,7 @@ export async function main(args, cli = path.join(HERE, 'node_modules', 'playwrig
 
   let counted = null;
   try {
-    counted = JSON.parse(fs.readFileSync(COUNT_FILE, 'utf8'));
+    counted = JSON.parse(fs.readFileSync(countFile, 'utf8'));
   } catch {
     counted = null; // 报告器没落盘（配置抛错 / 进程被硬杀）⇒ 不做判断，按子进程退出码走
   }

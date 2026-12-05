@@ -12,8 +12,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** 与 run-all.mjs 共用的同一份路径（两边都现算，靠这条注释互相指向）。 */
+/** 默认路径（单独用 reporter 时）；run-all.mjs 会给每轮子进程注入 PW_COUNT_FILE 覆盖它。 */
 export const COUNT_FILE = path.join(os.tmpdir(), 'jtjsym-pw-count.json');
+
+/**
+ * 本轮真正落盘的位置。⚠ 不能固定一个文件：并发/先后两轮跑批会互相读到对方的记账
+ * （实测：长跑用 --reporter=line 覆盖了配置里的 reporter，结果读到了另一轮短跑的 1/1，
+ * 把 228 条的长跑报成"计划 1 条"）。由 run-all 每轮注入独立路径，Reporter 侧只读 env。
+ */
+export const countFile = () => process.env.PW_COUNT_FILE || COUNT_FILE;
 
 export default class CountReporter {
   onBegin(config, suite) {
@@ -39,8 +46,9 @@ export default class CountReporter {
   onEnd() {
     try {
       fs.writeFileSync(
-        COUNT_FILE,
+        countFile(),
         JSON.stringify({
+          pid: process.pid,
           total: this.total,
           seen: this.seen,
           failures: this.failures ?? [],
