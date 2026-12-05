@@ -92,9 +92,17 @@ ft('FT-37', 'meta', 'H-002/007/011 工程治理巡检：备案链接、CI YAML �
   const yml = readSrc('.github/workflows/tests.yml');
   const pkg = JSON.parse(readSrc('tools/e2e/package.json'));
   const specDir = path.join(ROOT, 'tools/e2e/tests');
-  const specs = fs.readdirSync(specDir).filter(f => f.endsWith('.spec.mjs'))
+  // P-161 / 《67》§3.7（推荐 B）：扫描面从 `*.spec.mjs` 扩到**全部用例文件**（排除 helpers）。
+  // 旧写法看不见 `release.manual.mjs` —— 而那正是"环境不具备"那一类，把它排除在
+  // "守跳过"的守卫之外与主题相悖。扩完 `specFiles` 从 22 变 23，`FT-55` 的 `>= 18` 不受影响。
+  const specs = fs.readdirSync(specDir).filter(f => f.endsWith('.mjs') && f !== 'helpers.mjs')
     .map(f => ({ file: f, src: fs.readFileSync(path.join(specDir, f), 'utf8') }));
   const all = specs.map(s => s.src).join('\n');
+  // 只数**真调用**：release.manual.mjs 的说明注释里写了 `test.skip(!BASE)`（讲它已被删除），
+  // 扫全文会把这句说明当成一条活 skip（实测 conditionalSkipCount=1 ⇒ 本用例假红）。
+  // 与 FT-104 的口径一致：剥块注释 + 整行注释，行尾注释不动（避免切坏 URL 字符串）。
+  const code = all.replace(/\/\*[\s\S]*?\*\//g, '')
+    .split(/\r?\n/).filter(l => !/^[ \t]*\/\//.test(l)).join('\n');
   const prGrep = /run:\s*npx playwright test --project=chromium --grep "([^"]+)"/.exec(yml)?.[1] ?? '';
   const facts = {
     beianMiit: /beian\.miit\.gov\.cn/.test(idx),
@@ -107,17 +115,21 @@ ft('FT-37', 'meta', 'H-002/007/011 工程治理巡检：备案链接、CI YAML �
     testAllIncludesUnit: /npm run test:unit/.test(pkg.scripts['test:all'] || '')
       && /dotnet test/.test(pkg.scripts['test:unit'] || ''),
     testD08Script: pkg.scripts['test:d08'] || null,
-    fixmeCount: (all.match(/test\.fixme\s*\(/g) || []).length,
-    conditionalSkipCount: (all.match(/test\.skip\s*\(/g) || []).length,
+    fixmeCount: (code.match(/test\.fixme\s*\(/g) || []).length,
+    conditionalSkipCount: (code.match(/test\.skip\s*\(/g) || []).length,
     specFiles: specs.length,
     unitTestProjectExists: fs.existsSync(path.join(ROOT, 'jtjsym/jtjsym.Tests/Game2048CoreTests.cs')),
   };
+  // P-161：原 `kind:'info'` 升级为闸，并把**它自己统计了却不判**的两个数并入 `pass`
+  // —— 守跳过的那条用例自己不判跳过，是《67》§1.3 点名的第 2 类"跑了不算"。
   return {
     pass: facts.beianMiit && !facts.beianOld && facts.ciHasUnitJob && facts.ciHasE2eJob
-      && facts.testAllIncludesUnit && facts.unitTestProjectExists,
-    expect: '备案链接指向工信部；CI 有 unit+e2e 两 job；test:all 串上 dotnet test；单测项目已入仓',
+      && facts.testAllIncludesUnit && facts.unitTestProjectExists
+      && facts.fixmeCount === 0 && facts.conditionalSkipCount === 0,
+    expect:
+      '备案链接指向工信部；CI 有 unit+e2e 两 job；test:all 串上 dotnet test；单测项目已入仓；' +
+      '用例文件里 test.fixme / test.skip 计数必须为 0（含 *.manual.mjs —— 发布清单缺地址由 config 抛错，不再 skip）',
     actual: { facts,
       note: facts.d08CoveredByPrGreen ? '' : 'CI PR/push 的 --grep 不含 D08-，新增的 3 条 H-003 门禁用例在 PR 上永远不跑，只有夜间/手动全量才覆盖' },
-    kind: 'info',
   };
 });

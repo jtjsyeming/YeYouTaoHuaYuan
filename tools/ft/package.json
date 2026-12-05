@@ -1,0 +1,11 @@
+{
+  "name": "jtjsym-ft",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "夜游桃花源（jtjsym）自研功能测试套件。入口仍是 `node functiontest.mjs`，这里只提供 npm 脚本别名。",
+  "scripts": {
+    "test": "node functiontest.mjs",
+    "ledger:fill": "node ledger-fill.mjs"
+  }
+}

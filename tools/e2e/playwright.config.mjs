@@ -1,10 +1,33 @@
 import { defineConfig, devices } from '@playwright/test';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** 本 config 所在目录（= tools/e2e）。Playwright 以它为 cwd，但**不能**假设 process.cwd() 就是它。 */
+const HERE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:14074';
 // 发布前清单（release.manual.mjs）默认不收集 —— 它既不占"跳过"数，也不会被误当自动化门禁。
 const RELEASE = process.env.PW_RELEASE === '1';
+// P-164：**谁决定收集，谁负责前置条件。**
+// 旧写法在 release.manual.mjs 里 `test.skip(!BASE, …)`：收集到了、但没给部署地址 ⇒ 产出 4 条
+// skipped 的"绿色账单"，屏幕上看着像跑过了（这正是本方案要治的第 4 类无用跳过）。
+// 现在改成配置层 fail fast：要么别收集，要么给人话。
+// 顺带让 `npm run test:release`（不带 PW_RELEASE=1）也能命中这段 —— 否则它只会
+// "No tests found"，用户得先读 config 才知道少了什么。
+const WANTS_RELEASE = RELEASE || process.argv.join(' ').includes('release.manual');
+// `--list` 只做收集、一条都不执行 ⇒ 不需要部署地址（否则 `test:list:diff` 会先抛错，
+// 而"发布档收集了多少条"正是它要数的东西）。
+const LIST_ONLY = process.argv.includes('--list');
+const RELEASE_BASE_URL = process.env.RELEASE_BASE_URL ?? '';
+if (WANTS_RELEASE && !RELEASE_BASE_URL && !LIST_ONLY) {
+  throw new Error(
+    'PW_RELEASE 收集了发布前清单，但未设置 RELEASE_BASE_URL。\n' +
+      '  发布前按《07》§9.3 指向部署站点再跑，例如：\n' +
+      '  bash        PW_RELEASE=1 RELEASE_BASE_URL=https://… npx playwright test tests/release.manual.mjs\n' +
+      '  PowerShell  $env:PW_RELEASE=\'1\'; $env:RELEASE_BASE_URL=\'https://…\'; npx playwright test tests/release.manual.mjs',
+  );
+}
 // P-118 §3.1：有外部看护（tools/e2e/site-runner.mjs）时，本 config **完全不碰站点**。
 //
 // 为什么必须二选一：`url: BASE_URL` + `reuseExistingServer: true` 的组合下，只要 BASE_URL 换成
@@ -39,14 +62,19 @@ export default defineConfig({
   outputDir: OUTPUT_DIR,
   // 默认 undefined = 回到 Playwright 默认 glob。**不要**写成 /.*\.spec\.mjs/：
   // 那会把 .spec.js / .spec.ts 一并排除，属隐性语义收窄 —— 将来"文件在、用例不在"比红更难查。
-  // PW_RELEASE=1 时才把 *.manual.mjs 收进来（发布前清单三条）。
-  testMatch: RELEASE ? /.*\.(spec|manual)\.mjs/ : undefined,
+  // PW_RELEASE=1 时才把 *.manual.mjs 收进来（发布前清单四条）。
+  // P-164：`npm run test:release` 不带 PW_RELEASE=1 也走这条 —— 否则它只会 "No tests found"，
+  //   而"少跑了"与"没跑"在屏幕上长得一样。前置条件由上面的 fail fast 保证。
+  testMatch: WANTS_RELEASE ? /.*\.(spec|manual)\.mjs/ : undefined,
   timeout: 60_000,
   expect: { timeout: 7_000 }, // Blazor Server 渲染有 SignalR 往返延迟，默认 5s 偏紧
   fullyParallel: false, // 场景脚本内部有状态依赖（LT-10→LT-11、TRIS 连续操作同一局）
   workers: 1, // 单实例 Blazor Server：并行会互相干扰，且与 11-01 基线不可比
   retries: 0, // 计时类断言（秒级跳动 / 难度升级）不允许用重试掩盖抖动
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // P-176：最后一项是**开跑自检的报告器**（只落盘、不碰退出码 —— 在 reporter 里设
+  //   `process.exitCode` 会被 Playwright 的显式 `processExit()` 盖掉，见 run-all.mjs 注释）。
+  //   `npm run test:*` 直接走 playwright 时它只留一份记账文件，无副作用。
+  reporter: [['list'], ['html', { open: 'never' }], [path.join(HERE_DIR, 'reporters/count-reporter.mjs')]],
   use: {
     baseURL: BASE_URL,
     actionTimeout: 10_000,

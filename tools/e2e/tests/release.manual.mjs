@@ -1,19 +1,21 @@
 // 发布前验收清单（NF-05 / NF-07 / NF-08 / NF-11）—— 平时**不收集**，不占门禁的"跳过"数。
 //
-// 收集门控在 playwright.config.mjs 的顶层 testMatch：只有 PW_RELEASE=1 时
-// 才会把 *.manual.mjs 收进来。这样它既不制造"跳过"，也不会被误当成自动化门禁的一项。
+// 收集门控在 playwright.config.mjs 的顶层 testMatch：只有 PW_RELEASE=1（或命令行显式点名
+// 本文件）时才会把 *.manual.mjs 收进来。这样它既不制造"跳过"，也不会被误当门禁的一项。
 // 跑法（先指向部署站点）：
 //   bash        PW_RELEASE=1 RELEASE_BASE_URL=https://… npx playwright test tests/release.manual.mjs
 //   PowerShell  $env:PW_RELEASE='1'; $env:RELEASE_BASE_URL='https://…'; npx playwright test tests/release.manual.mjs
 //
-// 三条验收项维护口径见《07-测试文档》§9.3「发布前手工清单」；执行结果必须写进发布记录，
+// ⚠ **这里不再有 `test.skip(!BASE)`**（P-164 / 《67》§3.3）。旧写法在"收集了但没给地址"时
+//   产出 4 条 skipped 的绿色账单 —— 屏幕上像跑过了，实质一条都没验。前置条件已移进
+//   playwright.config.mjs 的 fail fast：缺 RELEASE_BASE_URL 直接抛错、非 0 退出、不产出账单。
+//
+// 四条验收项维护口径见《07-测试文档》§9.3「发布前手工清单」；执行结果必须写进发布记录，
 // 并注明**实跑时间**（NF-07 的 30 分钟闲置最可能随时间失效）。
 import { expect, test } from '@playwright/test';
 
-/** 部署地址，例如 https://jtjsym.example.com（末尾不要带 /） */
+/** 部署地址，例如 https://jtjsym.example.com（末尾不要带 /）。config 已保证它非空。 */
 const BASE = process.env.RELEASE_BASE_URL;
-
-test.skip(!BASE, '未设置 RELEASE_BASE_URL —— 发布前按《07》§9.3 指向部署站点再跑');
 
 /**
  * 静态资源清单：FluentUI 的 `css/variables.css` 与 `*.bundle.scp.css` 都由该包提供

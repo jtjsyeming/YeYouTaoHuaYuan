@@ -26,6 +26,9 @@ import path from 'node:path';
 const E2E_DIR = import.meta.dirname;                                    // …/tools/e2e
 const PROJECT = path.resolve(E2E_DIR, '../../jtjsym/jtjsym');           // 绝对路径，与 cwd 无关
 const LOG = path.join(E2E_DIR, 'jtjsym-site.log');                      // 与 TRIS-23 同一路径
+// P-176 §5.4：看护日志与"被外部杀"难区分 ⇒ 另写一份机器可读事件流，
+// 由 run-all.mjs 的健康轮询结果互相印证（launch/exit 各一行 JSON）。
+const EVENT_LOG = path.join(E2E_DIR, 'site-events.log');
 const LEASE_DIR = path.join(os.tmpdir(), 'jtjsym-e2e');                 // 机器级，不进工作区
 const BASE_TXT = path.join(LEASE_DIR, 'base.txt');
 // D-43：每日榜数据目录，与 playwright.config.mjs 的 LLK_DATA_DIR、spec 侧同源（三处同一个 path.join）。
@@ -51,6 +54,15 @@ const argOf = (f, d = null) => {
 };
 
 const say = (...a) => console.error('[site-runner]', ...a);   // 一切诊断走 stderr，stdout 只留 BASE_URL=
+
+/** 追加一条机器可读事件；写失败不能影响看护本身。 */
+const event = (name, extra = {}) => {
+  try {
+    fs.appendFileSync(EVENT_LOG, JSON.stringify({ at: new Date().toISOString(), event: name, ...extra }) + '\n', 'utf8');
+  } catch {
+    /* ignore */
+  }
+};
 
 // ───────────────────────────── 租借 ─────────────────────────────
 
@@ -275,8 +287,10 @@ async function run() {
       windowsHide: true,
     });
     say(`启动站点 pid=${child.pid} → ${baseUrl}（日志 ${logTarget}）`);
+    event('launch', { pid: child.pid, port, baseUrl, config });
 
     child.on('exit', code => {
+      event('exit', { pid: child.pid, port, code, aliveMs: Date.now() - startedAt });
       // P-149：本次启动打开的那个日志 fd 必须在这里关掉。站点点重启一次就漏一个句柄，
       // 攒够了 `fs.openSync(logTarget,'a')` 会抛 `EBUSY` ⇒ 看护脚本自己起不来，
       // 而症状是"跑批莫名超时"（站点没被重新拉起）。子进程持有自己的一份副本，父进程这份不关只泄漏在父进程。

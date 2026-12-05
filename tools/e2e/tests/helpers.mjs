@@ -37,6 +37,23 @@ export function checkEq(id, actual, expected, detail = '') {
 }
 
 /**
+ * 只记录、**不产生任何断言**（P-164 / 《67》§3.3）。
+ *
+ * 用来替换 `check(id, true, …)` 这种恒真断言：它永远绿、占一个编号，
+ * 对"这条用例在断言什么"的贡献是 0，还会让报告里的通过数虚高。
+ * 现象仍然要留痕 —— 进 stdout，同时塞进 HTML 报告的 annotations。
+ */
+export function note(id, detail) {
+  const line = `[${id}] ${detail}`;
+  console.log('[note] ' + line);
+  try {
+    test.info().annotations.push({ type: 'note', description: line });
+  } catch {
+    /* 不在 test 上下文里（例如被脚本直接 import）时静默跳过 */
+  }
+}
+
+/**
  * 收集浏览器侧异常；断言时用 errors.length。
  * 每条**附带来源 URL**（诊断《32》v2 §2.3 的核心证据就是靠它定位的）：
  *   `console: Failed to load resource: … 404 (Not Found) @ /jtjsym.styles.css`
@@ -44,17 +61,38 @@ export function checkEq(id, actual, expected, detail = '') {
  * ⚠ 只加后缀、**不改计数语义**：全仓所有断言都是 `errors.length === 0` 或前后差值，
  *   没有一处比对字符串全文，所以加后缀不会让任何既有用例改判。
  */
-export function trackErrors(page) {
-  const errors = [];
+/**
+ * 框架级噪声白名单（P-174 / 《67》§3.2）。**每条必须带登记日期 + 复现率 + 到期复核日期**，
+ * 由 `FT-104` 机械校验；**禁止全匹配型通配正则（`.+` / `.*` 单用）**（那等于把 pageerror 全吞了）。
+ *
+ * 白名单只影响"是否计入判据"，**不影响留痕**：被命中的条目进 `errs.noise`，
+ * `NF-01` 的 `actual` 会如实报出条数 —— 看不见的过滤就是这个方案要治的病本身。
+ */
+export const FRAMEWORK_NOISE = [
+  // 2026-11-06 登记，2026-12-05 复现率 5/6；到期复核 2027-01-05
+  /No interop methods are registered for renderer \d+/, // Blazor Server 跨页导航/电路拆除期竞态
+];
+
+export function trackErrors(page, { ignore = [] } = {}) {
+  const all = [];
+  const noise = [];
   const src = m => {
     const u = m.location?.()?.url;
     return u ? ` @ ${u}` : '';
   };
-  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  const push = (kind, text) => {
+    const line = kind + text;
+    (ignore.some(re => re.test(line)) ? noise : all).push(line);
+  };
+  page.on('pageerror', e => push('pageerror: ', e.message));
   page.on('console', m => {
-    if (m.type() === 'error') errors.push('console: ' + m.text() + src(m));
+    if (m.type() === 'error') push('console: ', m.text() + src(m));
   });
-  return errors;
+  // ⚠ 返回值仍是**数组**（不是 `{ all, noise }`）：15 个调用点的 `errs.length` 语义零变化。
+  //   只挂一个 `noise` 附加属性；**不做 `all.all = all` 自别名** —— 那是循环引用，
+  //   将来任何 `JSON.stringify(errs)`（记 actual、打日志）都会直接抛 TypeError。
+  all.noise = noise;
+  return all;
 }
 
 /**

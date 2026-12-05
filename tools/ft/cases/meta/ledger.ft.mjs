@@ -59,12 +59,20 @@ ft('FT-53', 'meta', '提交后基线可引用：产品工作区洁净 + HEAD 可
   const msgs = gitOut('log', '--format=%s', `${BASELINE_COMMIT}..HEAD`).split('\n').filter(Boolean);
   const untagged = msgs.filter(m => !/(P-\d{3}|H-\d{3}|C-\d+|docs|test|chore|fix|feat|style|refactor)/.test(m));
   const changedFiles = gitOut('diff', '--name-only', BASELINE_COMMIT, 'HEAD').split('\n').filter(Boolean);
-  const pass = head.length >= 7 && productDirty.length === 0 && since >= 1 && untagged.length === 0;
+  // P-160：`pass` 表达式仍在描述"可引用基线"这个终态（HEAD 可解析 / 提交带主题），
+  // 只是给"产品侧脏"这一条加了相位资格 —— 它是 STATE_GATES 成员，开发中途必然脏，
+  // 在 `--phase work` 下记 pending（不红），`precommit|ci` 下计红。判据本体一个字符没改。
+  const shapeOk = head.length >= 7 && since >= 1 && untagged.length === 0;
+  const state = !shapeOk ? 'fail' : productDirty.length === 0 ? 'pass' : 'pending';
   return {
-    pass,
-    expect: '第 5 版报告的 16 个未提交改动应已落成可引用的 commit：HEAD 可解析、产品侧工作区零差异、每条提交带可识别主题',
+    pass: state === 'pass',
+    kind: state === 'pass' ? undefined : state,
+    reason: state === 'pending' ? 'product-dirty' : state === 'fail' ? 'baseline-not-committed' : undefined,
+    expect:
+      '第 5 版报告的 16 个未提交改动应已落成可引用的 commit：HEAD 可解析、产品侧工作区零差异、每条提交带可识别主题；' +
+      '开发中途的产品侧改动属"在途"（pending/product-dirty），不在 work 相位计红',
     actual: { head, headShort, headSubject, since, commitCount: msgs.length, untagged,
-      porcelain, productDirty, changedFileCount: changedFiles.length,
+      porcelain, productDirty, changedFileCount: changedFiles.length, baselineState: state,
       note: '判据刻意不硬编码提交条数；新增提交后仍成立。tools/ft/ 下的测试资产未提交不判产品基线脏' },
   };
 });

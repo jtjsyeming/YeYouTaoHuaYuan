@@ -1,0 +1,7 @@
+[
+  {
+    "dir": "calendar",
+    "reason": "日历/关卡功能只在 e2e 覆盖（tools/e2e/tests/d03_calendar.spec.mjs），FT 侧目前没有可纯静态判的事实",
+    "plan": "若要补 FT，优先做「关卡配置与 Core 判据一致性」；补完必须同时删掉本项，否则 FT-103 会因死项转红"
+  }
+]

@@ -1,7 +1,7 @@
 // CODE — 编程挑战；NF — 非功能（兼容/移动端/性能/并发/控制台）
 // 迁移自 code_nf.mjs。NF-01 只在 firefox 项目中执行（见 playwright.config.mjs 的 testMatch）。
 import { test, expect } from '@playwright/test';
-import { check, fishCount, open, sleep, trackErrors, viewportMetrics } from './helpers.mjs';
+import { FRAMEWORK_NOISE, check, fishCount, note, open, sleep, trackErrors, viewportMetrics } from './helpers.mjs';
 
 test.describe('CODE 编程挑战', () => {
   test('CODE-01~CODE-03 标题、纯文本题面与换行', async ({ page }) => {
@@ -96,7 +96,11 @@ test.describe('CODE 编程挑战', () => {
 test.describe('NF 非功能', () => {
   test('NF-01 Firefox 兼容：8 页导航 + 三个游戏操作', async ({ page }) => {
     test.setTimeout(120_000);
-    const errs = trackErrors(page);
+    // P-174：`No interop methods are registered for renderer N` 是 Blazor Server 跨页导航 /
+    // 电路拆除期的**框架级**竞态（2026-11-06 登记，12-05 复现率 5/6），与功能断言无关。
+    // ⚠ 白名单只让这一条不进判据，**不会把它藏起来**：条数如实进 detail 与 noiseCount。
+    //   真前端异常仍然照红 —— 禁用通配正则由 FT-104 机械看守。
+    const errs = trackErrors(page, { ignore: FRAMEWORK_NOISE });
     const log = [];
     for (const [name, path] of [
       ['首页', '/'],
@@ -135,7 +139,8 @@ test.describe('NF 非功能', () => {
       'NF-01',
       fishCount(fish) === 1 && /分数/.test(score) && tinfo.length === 3 && errs.length === 0,
       `页面：${log.join(' ')}；木鱼="${fish}"；2048="${score}"；Tetris=${JSON.stringify(tinfo)}；` +
-        `JS 异常=${errs.length}${errs.length ? '：' + errs.slice(0, 4).join(' | ') : ''}（文档要求各玩 1 分钟，此处为功能抽查）`,
+        `未过滤 JS 异常=${errs.length}（其中已识别框架噪声 ${errs.noise.length} 条）` +
+        `${errs.length ? '：' + errs.slice(0, 4).join(' | ') : ''}（文档要求各玩 1 分钟，此处为功能抽查）`,
     );
   });
 
@@ -264,7 +269,7 @@ test.describe('NF 非功能', () => {
     check('NF-06', errs.length === 0, errs.length ? errs.slice(0, 4).join(' | ') : '无 console error / pageerror（含 LoveTime 每秒重渲染与 Tetris Timer 回调期）');
   });
 
-  test('NF-10 观察：断线后按键的框架级噪声（不设门禁）', async ({ page }) => {
+  test('NF-10 观察：断线后按键的框架级噪声', async ({ page }) => {
     // 背景：《21》§4 实测——连接断开后按键会让 blazor.server.js 抛
     // "Cannot send data if the connection is not in the 'Connected' State."
     // 且 .catch()/try-catch 均无效（框架内部另起未处理拒绝）。本条只记录条数，不判红。
@@ -281,6 +286,9 @@ test.describe('NF 非功能', () => {
     await page.keyboard.press('ArrowLeft');
     await sleep(1200);
     const delta = errs.length - before;
-    check('NF-10', true, `断线后按一次 ← 新增错误 ${delta} 条（基线：2；仅记录，不判红）`);
+    // P-164：原来是 `check('NF-10', true, …)` —— 恒真断言，永远绿、占一个编号，
+    // 对"这条用例在断言什么"的贡献是 0。改成 note()：现象照样留痕（stdout + 报告注解），
+    // 但不再冒充一条通过。FT-104 会机械守住"全仓不得再出现 check(id, true)"。
+    note('NF-10', `断线后按一次 ← 新增错误 ${delta} 条（基线：2；仅记录，不判红）`);
   });
 });

@@ -31,7 +31,8 @@ ft('FT-35', 'navigation', 'H-009 参考答案折叠区：默认收起、答案�
     actual: { dom, readonlyFields, answerInPrerenderedHtml: /#include/.test(html),
       note: '答案文本在预渲染 HTML 与 DOM 中已存在，折叠只是视觉收起；查看源代码/F12 可绕过（技术要点，不判缺陷）',
       errors: errs.slice(0, 3) },
-    kind: 'info',
+    // P-161：原 `kind:'info'` 升级为闸。它算出了 pass 却把结论丢进 info 档，
+    // 屏幕上打 INFO、退出码 0 —— 这是"跑了不算"的典型。判据读的是 DOM 语义与源码文本，确定性。
   };
 });
 

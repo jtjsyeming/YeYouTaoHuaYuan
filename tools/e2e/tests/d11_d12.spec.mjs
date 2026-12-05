@@ -127,19 +127,36 @@ test.describe('D-12 /loveTime 窄屏适配', () => {
     );
   });
 
-  test('D-12-5 521px 起回到桌面样式（inline-flex + 固定 52px 高）', async ({ page }) => {
-    await page.setViewportSize({ width: 521, height: 900 });
-    await open(page, '/loveTime', 1600);
-    const styles = await page.evaluate(() =>
-      [...document.querySelectorAll('.timer-display')].map(el => {
-        const cs = getComputedStyle(el);
-        return { display: cs.display, height: cs.height };
-      }),
-    );
+  // P-173（《67》v2.2 §3.1）：原断言钉 `display:inline-flex && height:52px`，是 C-04 时代那张皮的快照。
+  // H-026 把 `.timer` 的高度与 display 在组件 `<style>` 里清掉、改成「天数 46px + 胶囊 21px」后，
+  // 它从改版当天起 100% 红 —— 而它真正要守的是「≤520 的窄屏覆盖确实生效、且两档都读得清」。
+  // 判据改成**断点差分**：不钉具体字号，只判方向（521 档 > 520 档）+ 两档三行都不裁切 + 文档无横向溢出。
+  // ⚠ 不要退回 `=== 46 && === 34`：那是同一张欠条换面额，下次改字号（H-028 之类）必红一次。
+  test('D-12-5 断点确实产生了紧凑化（不钉字号，只判方向与不裁切）', async ({ page }) => {
+    const grab = async w => {
+      await page.setViewportSize({ width: w, height: 900 });
+      await open(page, '/loveTime', 1600);
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('.timer-display')].map(el => ({
+          px: parseFloat(getComputedStyle(el.querySelector('.lt-days')).fontSize),
+          // 纵向裁切口径同 D-12-3；**不能用高度当判据**：320 档 34px 折行后 66.5px，
+          // 比 520 档的 38.5px 还高，任何"高度必须小于某值"的写法在窄屏都会误判。
+          clipH: el.scrollHeight > el.clientHeight + 1,
+          h: Math.round(el.getBoundingClientRect().height * 10) / 10,
+        })),
+      );
+      const m = await viewportMetrics(page); // 横向口径同 D-12-4（量 documentElement）
+      return { rows, overflow: m.scrollW > m.clientW };
+    };
+    const wide = await grab(521);
+    const narrow = await grab(520);
+    const ok = a => a.rows.length === 3 && a.rows.every(r => !r.clipH) && !a.overflow;
     check(
       'D-12-5',
-      styles.length === 3 && styles.every(s => s.display === 'inline-flex' && Math.round(parseFloat(s.height)) === 52),
-      `三行样式=${JSON.stringify(styles)}（期望 display:inline-flex、height:52px）`,
+      ok(wide) && ok(narrow) && wide.rows[0].px > narrow.rows[0].px && wide.rows[0].px >= 24,
+      `521px=${wide.rows[0].px}px/h${wide.rows[0].h}  520px=${narrow.rows[0].px}px/h${narrow.rows[0].h}` +
+        `（要求 521 > 520、521 档 ≥24px 可读性下界、两档三行均不裁切、文档无横向溢出；` +
+        `溢出 wide=${wide.overflow} narrow=${narrow.overflow}）`,
     );
   });
 

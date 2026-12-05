@@ -74,5 +74,8 @@ ft('FT-31', 'lovetime', 'D-08 正向：后台→前台应先补刷一次再恢�
     expect: 'hidden 期间主行冻结；恢复后立刻（<1 tick）补刷到当前时间；随后秒刷继续',
     actual: { before, during, immediate, after, years, errors: errs.slice(0, 3) },
     kind: 'observe',
+    // P-162：观察项带原因码。判"恢复后 <1 tick 内补刷"依赖 1 秒定时器的相位，
+    // 跑在慢机器上可能刚好错过一个 tick —— 量的是时序，不升级成闸。
+    reason: 'sub-tick',
   };
 });

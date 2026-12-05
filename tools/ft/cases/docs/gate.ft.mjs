@@ -11,7 +11,10 @@ ft('FT-83', 'docs', '门禁跳过清零与死引用清理_静态判据仍在', a
   const state = readDoc('1代码结构与更新记录/夜游桃花源网站技术栈与代码结构现状.md');
 
   const checks = {
-    '默认 testMatch 回落': /testMatch:\s*RELEASE\s*\?[^\n]+:\s*undefined/.test(cfg),
+    // 判的是"默认档必须回落到 undefined"（即不收集 *.manual.mjs），**不是变量叫什么名字**：
+    // P-164 把条件从 `RELEASE` 扩成 `WANTS_RELEASE`（让 `npm run test:release` 也能命中
+    // fail fast），旧正则写死 `RELEASE` 就误红了 —— 与 P-044「别把版本号写死」同一个病。
+    '默认 testMatch 回落': /testMatch:\s*\w*RELEASE\s*\?[^\n]+:\s*undefined/.test(cfg),
     'firefox 只收 code_nf': /name:\s*'firefox'/.test(cfg) && /testMatch:\s*\/code_nf/.test(cfg),
     '排除 NF-01': cfg.includes('grepInvert: /NF-01 /'),
     '排除 NF-03': cfg.includes('grepInvert: /NF-03 /'),

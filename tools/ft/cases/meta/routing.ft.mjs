@@ -44,6 +44,7 @@ ft('FT-15', 'meta', '路由 / 标题 / 备案链接 / 控制台异常', async br
     pass: bad.length === 0 && errs.length === 0,
     expect: '9 条路径全 200 且标题非空；控制台无未处理异常',
     actual: { rows, footer, errors: errs.slice(0, 5) },
-    kind: 'observe',
+    // P-161：原 `kind:'observe'` 升级为闸。判的是 HTTP 状态码与标题非空，是确定性事实，
+    // 不受抖动影响；它长期 observe 意味着"9 条路由能不能打开"这件事从来没进过退出码。
   };
 });

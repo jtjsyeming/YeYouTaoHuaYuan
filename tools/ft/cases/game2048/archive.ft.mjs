@@ -158,7 +158,8 @@ ft('FT-06', 'game2048', '语义边界：window.open / 复制标签克隆 session
       popup: b && { blocks: nonEmpty(b), score: b.score, session: sb.session, inherited },
       isolate: iso,
       freshContext: { blocks: nonEmpty(c), score: c.score, session: sc.session }, errors: errs.slice(0, 3) },
-    kind: 'observe',
+    // P-161：原 `kind:'observe'` 升级为闸。判的是**存储语义**（clone 后才成立的隔离），
+    // 不受机器快慢影响 —— 与"抖动型观测"不是一类东西，长期 observe 等于白算。
   };
 });
 

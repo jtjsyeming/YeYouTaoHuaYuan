@@ -215,6 +215,9 @@ ft('FT-23', 'game2048', '快速切页 / 连续刷新下 circuit 与 disposed 守
     expect: '快速切页不得触发未处理异常 / 重连横幅 / 永久加载态，最终页面仍可渲染 16 格',
     actual: { trail, ui, score: s.score, errors: errs.slice(0, 5) },
     kind: 'observe',
+    // P-162：观察项必须带原因码 —— 它量的是"快速切页时调度顺序"，机器慢一点就可能换一种时序，
+    // 升级成闸就是用随机的红换"看起来很严"。留 observe + 理由，让报告能说清为什么没判。
+    reason: 'scheduler-jitter',
   };
 });
 
@@ -266,6 +269,9 @@ ft('FT-28', 'game2048', '恢复窗口内注入键盘方向事件：按键静默�
       note: '键盘监听注册在 OnAfterRenderAsync 的恢复分支之后，故窗口内按键无人接收',
       errors: errs.slice(0, 3) },
     kind: 'observe',
+    // P-162：观察项带原因码。它靠"注入按键的时机正落在恢复窗口内"才成立，
+    // 而窗口长度取决于机器（存档恢复耗时），换台机器可能注入晚了 —— 是时序观测，不是判据。
+    reason: 'ms-window',
   };
 });
 

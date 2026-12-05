@@ -62,9 +62,12 @@ ft('FT-91', 'lianliankan', '强制暗化下有图_图案不被暗化抹掉', asy
     const probe = await autoDarkProbe(page);
     const blocks = await blockCount(page);
     const grid = await sampleGrid(page, '.llk-board', BOARD);
-    // 探针没生效（内核不支持 CDP 暗化）就不能拿"图案还在"当产品通过 —— 降 observe 说明原因。
+    // 探针没生效（内核不支持 CDP 暗化）就不能拿"图案还在"当产品通过。
+    // P-162：这里原来是 `{ pass:false, kind:'observe' }` —— "没验"被记成了"验了但不判"，
+    //   屏幕上只打一行 OBSV，退出码 0。改 `skip` 是**说清"本次未真正执行判据"**，
+    //   并带原因码：同名 reason 连续 3 轮就红（这台机器上这套用例已经形同不存在）。
     if (!probe.active) {
-      return { pass: false, kind: 'observe',
+      return { kind: 'skip', reason: 'probe-inactive',
         expect: '强制暗化生效时图案仍可见',
         actual: { note: '本机内核未进入暗化，四象限中的暗化半边无法判定', probe,
           colored: grid.colored, total: grid.total } };
@@ -113,7 +116,8 @@ ft('FT-93', 'lianliankan', '强制暗化加拦图_字牌仍可见', async (brows
     const blocks = await blockCount(page);
     const grid = await sampleGrid(page, '.llk-board', BOARD);
     if (!probe.active) {
-      return { pass: false, kind: 'observe',
+      // P-162：同上，改 `skip` + 原因码（原本是 observe，"没验"混进了"验了不判"）。
+      return { kind: 'skip', reason: 'probe-inactive',
         expect: '暗化 + 无 sprite 时字牌仍可见',
         actual: { note: '本机内核未进入暗化，用户截图那一格无法判定', probe,
           colored: grid.colored, total: grid.total } };

@@ -33,8 +33,9 @@
     "test:pr": "playwright test --project=chromium --grep \"NAV-|FISH-|G2048-|LT-|TRIS-0|D14-|D08-|D02-|D-1[12]|D15-|NF-|CODE-|D22-|D24-|MS-|LL-\"",
     "test:flaky": "playwright test tests/d19_restore_gate.spec.mjs tests/tris.spec.mjs --project=chromium --grep \"G2048-44|TRIS-20\" --repeat-each=5",
     "test:release": "playwright test tests/release.manual.mjs",
+    "test:list:diff": "node scripts/list-diff.mjs",
     "test:unit": "dotnet test ../../jtjsym/jtjsym.Tests/jtjsym.Tests.csproj --nologo",
-    "test:all": "npm run test:unit && playwright test"
+    "test:all": "npm run test:unit && node run-all.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.64.1"
