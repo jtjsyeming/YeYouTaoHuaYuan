@@ -511,9 +511,20 @@ test.describe('LL 连连看', () => {
 
     await sleep(700);                          // 旧实现会在这 150ms 延迟派发 + 一次 render 里停下
     const hiddenAt = await readElapsed(page);
-    await sleep(1800);
+    await sleep(1800);                          // 最小观察窗：至少隔 1.8s 再判定（保留原语义）
+    // P-177：CI 上的停顿来自 circuit 断开（Lianliankan.razor:2361 空 catch 吞掉
+    //   InvalidOperationException，tick 仍跑、render 到不了浏览器；本机 setOffline 可复现
+    //   3s → 3s，而 CPU 12× 节流与 8 线程饱和都压不出 1.8s 凹口）。D-42 承诺「最迟会涨」
+    //   ⇒ 8s 内必须涨；PauseTimer 真回归时 8s 也不涨 ⇒ 守卫力不变。用 try/catch 而非裸
+    //   poll：poll 超时会直接抛，check 不执行 ⇒ detail 里的 running 丢了（0/-1 = 表从没
+    //   走过；等于 hiddenAt = 表停了或 circuit 断了），那正是定性证据。
+    let advanced = false;
+    try {
+      await expect.poll(() => readElapsed(page), { timeout: 8000 }).toBeGreaterThan(hiddenAt);
+      advanced = true;
+    } catch { advanced = false; }
     const later = await readElapsed(page);
-    check('LL-09', later > hiddenAt, `隐藏后 ${hiddenAt}s → ${later}s（应继续涨；隐藏前在走=${running}s）`);
+    check('LL-09', advanced && later > hiddenAt, `隐藏后 ${hiddenAt}s → ${later}s（应继续涨；隐藏前在走=${running}s）`);
   });
 
   test('LL-10 窄屏横向：375 / 320 无横向溢出', async ({ browser }) => {
