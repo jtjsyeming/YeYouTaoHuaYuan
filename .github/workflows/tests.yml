@@ -57,9 +57,6 @@ jobs:
     env:
       ASPNETCORE_ENVIRONMENT: Development
       DOTNET_ENVIRONMENT: Development
-      # P-156：outputDir 默认在仓库外（`os.tmpdir()/jtjsym-e2e-results`）。CI 要回传失败现场，
-      # 就把它指到 runner 自己的临时目录，下面 upload 用**同一个表达式**，两边不会走散。
-      PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
     steps:
       - uses: actions/checkout@v4
 
@@ -183,15 +180,23 @@ jobs:
       # 子集定义已下沉到 tools/e2e/package.json 的 `test:pr`（P-027）：CI 与本地同源，
       # 不再各自维护一份 grep 白名单 —— 上一版的教训就是"白名单只在 yaml 里，漏了 D02-/NF-/D15- 等 40 条"。
       # ⚠ 新增 spec 时**必须**把它用例标题的编号前缀登记进 test:pr，否则该 spec 永远不会在 PR 上跑。
+      # P-156：outputDir 默认在仓库外（`os.tmpdir()/jtjsym-e2e-results`）。CI 要回传失败现场，
+      # 就把它指到 runner 自己的临时目录，下面 upload 用**同一个表达式**，两边不会走散。
+      # D-45：runner.* 只准出现在 step 级 env / step with —— job 级 env 用它会让整份
+      # workflow 判无效（0 job）；两个 e2e step 都必须带这段 env。
       - name: e2e（PR/push：chromium 子集）
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         working-directory: tools/e2e
+        env:
+          PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
         run: npm run test:pr
 
       # 夜间/手动：双浏览器全量（Firefox 是 P-017 的常态观测窗口）
       - name: e2e（夜间/手动：全量）
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         working-directory: tools/e2e
+        env:
+          PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
         run: npx playwright test
 
       # ── P-158：自研 function test 进 CI ────────────────────────────────────────
