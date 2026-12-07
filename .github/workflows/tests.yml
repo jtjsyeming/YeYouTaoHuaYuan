@@ -118,8 +118,11 @@ jobs:
           echo "--- Lianliankan:DataDir 注入 ${LLK_DATA_DIR} ---"
 
           # 后台起站：nohup + 重定向，避免 step 结束后输出管道被收走
+          # P-179：日志必须落在 tools/e2e/jtjsym-site.log（本 step 的 cwd）—— 下面 Playwright 会
+          #   复用这个实例（reuseExistingServer: true ⇒ webServer 的 command 不执行），TRIS-23 只认这个
+          #   路径（或 JTJSYM_SITE_LOG）；写 /tmp 会让四条起站路径的日志口径分叉，夜间全量首跑即红。
           nohup dotnet run --project ../../jtjsym/jtjsym --no-launch-profile \
-                --environment Development --urls http://localhost:14074 > /tmp/site.log 2>&1 &
+                --environment Development --urls http://localhost:14074 > jtjsym-site.log 2>&1 &
           # 90 × 2s = 180s：全新 runner 上首次 `dotnet run` 要先 restore + build，
           # 文档写的 120s 在 2 核机上偏紧（本地冷启动实测 ~50s，CI 的 nuget 缓存是空的）
           for i in $(seq 1 90); do
@@ -129,12 +132,12 @@ jobs:
 
           if ! curl -sf -o /dev/null http://localhost:14074/; then
             echo "::error::180 秒内站点没起来 —— 下面 tail 出 dotnet run 的日志"
-            tail -60 /tmp/site.log
+            tail -60 jtjsym-site.log
             exit 1
           fi
 
           echo "--- Hosting environment（W1/W2 的判据：期望 Development）---"
-          grep -m1 "Hosting environment" /tmp/site.log || echo "（日志里没有这一行，见 /tmp/site.log）"
+          grep -m1 "Hosting environment" jtjsym-site.log || echo "（日志里没有这一行，见 jtjsym-site.log）"
 
           echo "--- 静态资源（期望全 200）---"
           fail=0
@@ -155,7 +158,7 @@ jobs:
           # 唯一放行条件：站点起不来（那是另一条报错，上面已 tail 日志）。
           if [ "$fail" != "0" ]; then
             echo "::error::静态资源有 404 —— 站点没跑在 Development（见上表）。先修环境，别动断言。"
-            tail -40 /tmp/site.log
+            tail -40 jtjsym-site.log
             exit 1
           fi
 
