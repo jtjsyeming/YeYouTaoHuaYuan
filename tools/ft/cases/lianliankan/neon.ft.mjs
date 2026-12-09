@@ -100,9 +100,12 @@ ft('FT-101', 'lianliankan', '霓虹HUD结构契约：令牌挂容器与标题、
   // ⑧ 样式不外溢到 site.css（本方案的硬约定：全写在 razor 内）
   const leakToSite = /\.llk-/.test(css);
   // ⑨ 放大镜禁 var fallback（H-029）：与格子的写法同构。
-  //   ⚠ 只在**样式块内**找那一行：注释里也出现过同一串（842~856 的说明），stripRazor 已剥掉。
-  const magLine = (style.split('\n').find(l => l.includes('background-position') && l.includes('--mc')) || '').trim();
-  const magNoFallback = !!magLine && !/var\(--mc\s*,/.test(magLine) && !/var\(--mr\s*,/.test(magLine);
+  //   ⚠ 只在**样式块内**找：注释里也出现过同一串，stripRazor 已剥掉。
+  //   ⚠ **全量匹配行**逐行判，不能只取第一条 —— 万一将来在放大镜之前多出一条同样用
+  //     `--mc` 的 background-position，"取第一条"会锚错对象、放走真正的违规行。
+  const magLines = style.split('\n').filter(l => l.includes('background-position') && l.includes('--mc'));
+  const magNoFallback = magLines.length > 0
+    && magLines.every(l => !/var\(--mc\s*,/.test(l) && !/var\(--mr\s*,/.test(l));
 
 
   const pass = tokenPair && hasToken && !rootLeak
@@ -124,6 +127,7 @@ ft('FT-101', 'lianliankan', '霓虹HUD结构契约：令牌挂容器与标题、
       pPanel, pGrid, pBracket, pScan, onStage, onWrap, pageBg, reducedScan,
       colDef, rowDef, mqPair, mqPanelBase, panelMax,
       jsStroke, jsHint, jsRows, jsWidth, jsOverride, leakToSite, magNoFallback,
+      magLineCount: magLines.length,
     },
   };
 });
