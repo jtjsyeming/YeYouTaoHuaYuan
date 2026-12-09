@@ -849,6 +849,11 @@
          列变量标识符出现 320 次"当"320 个格位"的结构锚，复用同名会让它数成 321
          （⚠ 连注释里都不许写出完整标识符 + 冒号 —— 样式块是原样输出的，注释也算进 HTML）。
        48px ⇒ 脸径 44px（92.2% 占格率），是常态 19.4px 的 2.3 倍。 */
+    /* ⚠ H-029（2026-12-09 手机实报）：这对变量**不许带 fallback** —— 写成 `var(--mc, 0)` 这类，
+       与格子的写法就不再同构。fallback 在本项目里从来不是"保险"：inline style 由服务端 MagPos
+       恒输出（越界早已兜底 (0,0)），CSS 缺省值一次都没触发过。真机症状是右上角一块无脸深色块，
+       机理未定案（本地 Chromium 在 390/412 两档与 CPU 12× 节流 / 8 线程饱和下均正常），本改动只为**与格子同构**。
+       ⚠ 这不是"全局禁 fallback"：`--fb` / `--fc` 的缺省值**必须留**（缺了整条声明会失效，见 426/472）。 */
     .llk-mag {
         position: absolute;
         top: 6px;
@@ -861,7 +866,7 @@
         background-image: url('/Images/llk/faces.png');
         background-size: 600% 400%;
         background-repeat: no-repeat;
-        background-position: calc(var(--mc, 0) * 20%) calc(var(--mr, 0) * 33.3333%);
+        background-position: calc(var(--mc) * 20%) calc(var(--mr) * 33.3333%);
         box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
         pointer-events: none;
         opacity: 0;

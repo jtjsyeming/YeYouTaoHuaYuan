@@ -99,6 +99,11 @@ ft('FT-101', 'lianliankan', '霓虹HUD结构契约：令牌挂容器与标题、
 
   // ⑧ 样式不外溢到 site.css（本方案的硬约定：全写在 razor 内）
   const leakToSite = /\.llk-/.test(css);
+  // ⑨ 放大镜禁 var fallback（H-029）：与格子的写法同构。
+  //   ⚠ 只在**样式块内**找那一行：注释里也出现过同一串（842~856 的说明），stripRazor 已剥掉。
+  const magLine = (style.split('\n').find(l => l.includes('background-position') && l.includes('--mc')) || '').trim();
+  const magNoFallback = !!magLine && !/var\(--mc\s*,/.test(magLine) && !/var\(--mr\s*,/.test(magLine);
+
 
   const pass = tokenPair && hasToken && !rootLeak
     && pPanel >= 1 && pGrid >= 1 && pBracket >= 1 && pScan >= 1
@@ -106,19 +111,19 @@ ft('FT-101', 'lianliankan', '霓虹HUD结构契约：令牌挂容器与标题、
     && pageBg === 1 && reducedScan
     && colDef === 0 && rowDef === 0
     && mqPair === 3 && mqPanelBase === 1 && panelMax === 4
-    && jsStroke && jsHint && jsRows && jsWidth && jsOverride && !leakToSite;
+    && jsStroke && jsHint && jsRows && jsWidth && jsOverride && !leakToSite && magNoFallback;
 
   return {
     pass,
-    kind: 'pass',
+    kind: pass ? 'pass' : 'fail',
     expect: '令牌挂「容器+标题」且无 :root、四伪元素挂 container/board（stage 与 wrap 上零）、'
       + 'body:has 整页深色恰 1 条、reduced-motion 关扫描线、样式块内无列/行变量定义、'
-      + '桌面收口四条（520/628/692/756）且后三条门槛与棋盘档逐字相同、llkline 双色且 ROWS/COLS/WIDTH/DASH 不变、site.css 无 llk- 规则',
+      + '桌面收口四条（520/628/692/756）且后三条门槛与棋盘档逐字相同、llkline 双色且 ROWS/COLS/WIDTH/DASH 不变、site.css 无 llk- 规则、放大镜 background-position 不带 var fallback（H-029）',
     actual: {
       tokenPair, hasToken, rootLeak,
       pPanel, pGrid, pBracket, pScan, onStage, onWrap, pageBg, reducedScan,
       colDef, rowDef, mqPair, mqPanelBase, panelMax,
-      jsStroke, jsHint, jsRows, jsWidth, jsOverride, leakToSite,
+      jsStroke, jsHint, jsRows, jsWidth, jsOverride, leakToSite, magNoFallback,
     },
   };
 });
