@@ -240,7 +240,10 @@
         @* ⚠ 自定义属性名**不能**用 `--c` / `--r`：LL-01 拿"HTML 里 `--c:` 出现 320 次"当
            "320 个格位"的结构锚，多一个带 `--c` 的节点会让它数成 321（实测就是这么红的）。
            放大镜用自己的一对 `--mc` / `--mr`。 *@
-        <div class="llk-mag" aria-hidden="true" style="--mc:@magCol;--mr:@magRow"></div>
+        @* H-030：挂 llk-face-N 类与格子同享 24 条 --fb 字牌规则 —— 背景改双层同构
+           （详见 .llk-mag 处注释），单层 + 裸 background-color 的写法在华为内核上被夜间模式
+           改写成深棕空块。 *@
+        <div class="llk-mag @FaceClass(magFace)" aria-hidden="true" style="--mc:@magCol;--mr:@magRow"></div>
         </div>
     </div>
 </div>
@@ -863,10 +866,16 @@
         border-radius: 8px;
         border: 1px solid #C9B7A8;
         background-color: #F3ECE1;
-        background-image: url('/Images/llk/faces.png');
-        background-size: 600% 400%;
+        /* H-030（真机二期修复）：背景与 .llk-cell **完全同构**的两层。H-029 删 fallback 后真机依旧：
+           华为内核把单层写法的 background-color 米纸改写成深棕（实测 #382818，亮暖色→深咖啡是
+           厂商夜间模式的典型映射）且 sprite 层不画，而**格子双层在真机上实证正常** —— 格子的
+           米纸其实来自第二层字牌 SVG（图内自带 #F3ECE1 底）+ sprite 脸 100% 覆盖，改写后的
+           background-color 根本露不出来。放大镜照抄这个结构：即使引擎再作妖，退化结果也是
+           48px 小字牌而不是黑块。 */
+        background-image: url('/Images/llk/faces.png'), var(--fb, none);
+        background-size: 600% 400%, 100% 100%;
         background-repeat: no-repeat;
-        background-position: calc(var(--mc) * 20%) calc(var(--mr) * 33.3333%);
+        background-position: calc(var(--mc) * 20%) calc(var(--mr) * 33.3333%), 0 0;
         box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
         pointer-events: none;
         opacity: 0;
@@ -1400,6 +1409,21 @@
 
     /// <summary>同 <see cref="magCol"/>，行。</summary>
     private int magRow => MagPos.Row;
+
+    /// <summary>放大镜当前对应的脸号（无选中 / 空格 / 黑块给 0）。给 <c>FaceClass</c> 挂
+    /// <c>llk-face-N</c> 类，让放大镜与格子同享 24 条 <c>--fb</c> 字牌规则（H-030 双层同构）。
+    /// 0 时 <c>FaceClass</c> 返回空串、fb 兜底变量收敛为缺省值 none —— 此时浮层本就
+    /// opacity:0 不可见，没有任何可观察后果。⚠ 注释里不写字牌兜底声明的字面量：
+    /// LL-36 数它出现次数（只剥 CSS 注释，C# 文档注释参与计数）。</summary>
+    private int magFace
+    {
+        get
+        {
+            if (selectedIdx < 0 || selectedIdx >= LianliankanCore.CellCount) return 0;
+            var face = game.Cells[selectedIdx];
+            return face > 0 ? face : 0;
+        }
+    }
 
     /// <summary>
     /// 选中格的 sprite 坐标。⚠ 用的是 <c>selectedIdx</c> 而不是"最后一次点到的格"：

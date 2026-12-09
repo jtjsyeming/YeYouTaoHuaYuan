@@ -1496,8 +1496,9 @@ test.describe('LL 连连看', () => {
 
     check('LL-36-比例兜底', /padding-bottom:\s*100%/.test(src),
       'P1 的比例兜底被删了 —— 不支持 aspect-ratio 的内核上格高会塌成上下 border 的 2px');
-    check('LL-36-var兜底', (src.match(/var\(--fb,\s*none\)/g) || []).length === 2,
-      '`var(--fb, none)` 应出现 **2** 次（.llk-cell 与 .llk-no-sprite 各一）；少一处就等于让没有 --fb 的格子把整条 background-image 计算成 none，连 sprite 一起丢');
+    check('LL-36-var兜底', (src.match(/var\(--fb,\s*none\)/g) || []).length === 3,
+      '`var(--fb, none)` 应出现 **3** 次（.llk-cell / .llk-no-sprite / .llk-mag 各一，H-030 放大镜双层同构后 +1）；'
+      + '少一处就等于让没有 --fb 的节点把整条 background-image 计算成 none，连 sprite 一起丢');
     check('LL-36-两组尺寸', /background-size:\s*600% 400%,\s*100% 100%/.test(src),
       'size 退成一组时浏览器按列表循环复用第一组，字牌层拿到 600% 400% 被放大 6 倍');
   });
@@ -2802,6 +2803,19 @@ test.describe('手机图标放大（H-025）', () => {
     check('LL-62-显示的是选中那张脸',
       got.length >= 2 && Math.abs(got[0] - expectPos.col) <= 0.01 && Math.abs(got[1] - expectPos.row) <= 0.01,
       `背景位置 ${m.pos}（应 ${expectPos.col}% ${expectPos.row}%；0% 0% = 永远显示左上角那只鼠）`);
+
+    // H-030：放大镜背景必须与格子**双层同构**（sprite + 字牌 var(--fb)）。真机（华为内核
+    // 夜间模式）把旧单层写法的 background-color 米纸改写成深棕且 sprite 层不画（右上角黑块），
+    // 而格子双层在真机上实证正常 —— 米纸其实来自字牌 SVG 图内自带的底。字牌层 100% 覆盖 ⇒
+    // 即使引擎再改写 background-color 也露不出来；sprite 真不画时退化为 48px 小字牌而非黑块。
+    const layers = await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('.llk-mag'));
+      return { bg: cs.backgroundImage, fb: cs.getPropertyValue('--fb').trim() };
+    });
+    check('LL-62-双层同构', layers.bg.includes('faces.png') && layers.bg.includes('data:image/svg+xml'),
+      `放大镜背景应与格子同构（sprite + 字牌两层），实际 "${layers.bg.slice(0, 70)}…"`);
+    check('LL-62-字牌变量已挂', layers.fb.includes('data:image/svg+xml') && layers.fb.length > 100,
+      `放大镜 --fb 长度 ${layers.fb.length}（应 >100 且含 data:image/svg+xml；空值等于字牌层没有内容）`);
 
     // 零位移：浮层是 absolute，选中/取消都不该动盘面
     const t1 = (await geom(page)).top;

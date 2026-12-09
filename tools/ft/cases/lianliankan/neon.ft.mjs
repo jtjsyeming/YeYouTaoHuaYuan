@@ -107,6 +107,16 @@ ft('FT-101', 'lianliankan', '霓虹HUD结构契约：令牌挂容器与标题、
   const magNoFallback = magLines.length > 0
     && magLines.every(l => !/var\(--mc\s*,/.test(l) && !/var\(--mr\s*,/.test(l));
 
+  // ⑩ 放大镜双层背景（H-030）：必须与格子同构——sprite + var(--fb, none) 两层、
+  //   两组 size / position（第二层 0 0）。真机（华为内核夜间模式）把单层写法的
+  //   background-color 改写成深棕且 sprite 层不画；双层是格子上实证正常的唯一在体结构。
+  //   取第一条 .llk-mag 规则（基础档，含背景声明）；取不到块 = 判红（防"删掉即通过"）。
+  //   ⚠ match() 返回**数组**，includes 检查的是元素不是子串 —— 必须 [0] 取出字符串（实测踩过）。
+  const magBlock = (style.match(/\.llk-mag\s*\{[^}]*\}/) || [''])[0];
+  const magTwoLayer = magBlock.includes("url('/Images/llk/faces.png')")
+    && /var\(--fb,\s*none\)/.test(magBlock)
+    && /,\s*0 0\s*;/.test(magBlock);
+
 
   const pass = tokenPair && hasToken && !rootLeak
     && pPanel >= 1 && pGrid >= 1 && pBracket >= 1 && pScan >= 1
@@ -114,20 +124,21 @@ ft('FT-101', 'lianliankan', '霓虹HUD结构契约：令牌挂容器与标题、
     && pageBg === 1 && reducedScan
     && colDef === 0 && rowDef === 0
     && mqPair === 3 && mqPanelBase === 1 && panelMax === 4
-    && jsStroke && jsHint && jsRows && jsWidth && jsOverride && !leakToSite && magNoFallback;
+    && jsStroke && jsHint && jsRows && jsWidth && jsOverride && !leakToSite && magNoFallback
+    && magTwoLayer;
 
   return {
     pass,
     kind: pass ? 'pass' : 'fail',
     expect: '令牌挂「容器+标题」且无 :root、四伪元素挂 container/board（stage 与 wrap 上零）、'
       + 'body:has 整页深色恰 1 条、reduced-motion 关扫描线、样式块内无列/行变量定义、'
-      + '桌面收口四条（520/628/692/756）且后三条门槛与棋盘档逐字相同、llkline 双色且 ROWS/COLS/WIDTH/DASH 不变、site.css 无 llk- 规则、放大镜 background-position 不带 var fallback（H-029）',
+      + '桌面收口四条（520/628/692/756）且后三条门槛与棋盘档逐字相同、llkline 双色且 ROWS/COLS/WIDTH/DASH 不变、site.css 无 llk- 规则、放大镜 background-position 不带 var fallback（H-029）、放大镜双层背景与格子同构（H-030）',
     actual: {
       tokenPair, hasToken, rootLeak,
       pPanel, pGrid, pBracket, pScan, onStage, onWrap, pageBg, reducedScan,
       colDef, rowDef, mqPair, mqPanelBase, panelMax,
       jsStroke, jsHint, jsRows, jsWidth, jsOverride, leakToSite, magNoFallback,
-      magLineCount: magLines.length,
+      magLineCount: magLines.length, magTwoLayer,
     },
   };
 });
