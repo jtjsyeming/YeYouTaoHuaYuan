@@ -33,7 +33,12 @@ test.describe('NAV 站点框架', () => {
       const url = new URL(page.url()).pathname;
       navResults.push(`${text}→${url}${url === expectPath ? '' : '✗期望' + expectPath}`);
     }
-    check('NAV-02', navResults.every(r => !r.includes('✗')), `7 项跳转：${navResults.join(' | ')}`);
+    const navOrder = await page.evaluate(() =>
+      [...document.querySelectorAll('nav a.fluent-nav-link')].map(a => (a.textContent || '').trim()));
+    const orderOk = JSON.stringify(navOrder) === JSON.stringify(
+      ['jtjsym', '爱情计时器', '连连看', '按下试试', '2048', '俄罗斯方块', '扫雷']);
+    check('NAV-02', navResults.every(r => !r.includes('✗')) && orderOk,
+      `7 项跳转：${navResults.join(' | ')}；顺序=${navOrder.join('→')}`);
 
     await open(page, '/tetris');
     const activeText = await page.textContent('nav a.fluent-nav-link.active').catch(() => '');
