@@ -32,6 +32,19 @@
         <a class="dismiss">🗙</a>
     </div>
 
+    @* D-46 / C-131：给重连流程一个站点自己的中文遮罩。
+       背景：blazor.server.js 的 dialogId 默认是 components-reconnect-modal（线上脚本实测常量：
+       reconnectionOptions = { maxRetries: 8, retryIntervalMilliseconds: 20000, dialogId: 'components-reconnect-modal' }）。
+       布局里没有这个元素时，脚本会现场造一个全屏白 div（英文文案、无站点样式）——D-46 复核实测截图即此形态。
+       放了元素就改走 class 切换（components-reconnect-show / -failed / -rejected），文案与配色归我们。
+       ⚠ 三个 class 名与两个 span id 都是脚本的锚点，不能改名；元素必须常驻、默认 display:none。 *@
+    <div id="components-reconnect-modal" class="components-reconnect-hide" role="alert" aria-live="assertive">
+        <div class="llk-reconnect-box">
+            <p class="llk-reconnect-progress">正在重新连接服务器…（第 <span id="components-reconnect-current-attempt">1</span> / <span id="components-reconnect-max-retries">8</span> 次）</p>
+            <p class="llk-reconnect-failed">与服务器断开了。<a href="">重新加载页面</a>即可恢复。</p>
+        </div>
+    </div>
+
     <script src="_framework/blazor.server.js"></script>
 
     @* ───────── D-39 / P0：真机诊断条（只在 ?diag=1 时出现，长期保留） ─────────
