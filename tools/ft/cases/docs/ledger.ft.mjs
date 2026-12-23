@@ -18,6 +18,9 @@ ft('FT-78', 'docs', '台账_版本与HEAD_一致且无未提交占位', async (b
   const log = readDoc('1代码结构与更新记录/更新记录.md');
   const head = gitOut('rev-parse', '--short', 'HEAD');
   const headDate = gitOut('log', '-1', '--format=%cd', '--date=short');
+  // P-189 / 《80》§2.1：《现状》已按 2026-12-23 用户约定不含版本注记（标题与 §1 之间不放版本注记），
+  // 版本行不再参与判定，降级为 actual 里的只登记字段（与 ftCountInDoc 同款口径）。
+  // 台账一致性由**日期配对 + HEAD hash + 三段式形态**三道既有判据承担。
   const version = /版本：(v\d+\.\d+)/.exec(status)?.[1] ?? null;
   // 只扫「日期条目的标题行」——commit 栏就在那里。旧写法 slice(6,60) 按行号切，
   // 文档一变长就把历史条目的正文扫进来：11-17 第 60 行那句「不写（未提交）」的说明
@@ -41,8 +44,9 @@ ft('FT-78', 'docs', '台账_版本与HEAD_一致且无未提交占位', async (b
   // 字段长期为 null 的守卫等于没有守卫（FT-55 那边用的是同一处文本，已带 `\*\*`）。
   const ftCountInDoc = /自研 FT 套件（\*{0,2}(\d+) 条/.exec(status)?.[1] ?? null;
 
-  // 形态判据（恒可判）：这几个不成立就是真错误，没有相位可讲。
-  const shapeOk = !!version && pending === 0 && head.length >= 7 && !!headDate && !!ledgerTopDate && !badEntry;
+  // 形态判据（恒可判）：四要素，不成立就是真错误，没有相位可讲。
+  // P-189 / 《80》§2.1：version 已移出（只登记不判），三段式形态仍由 badEntry 分支守着。
+  const shapeOk = pending === 0 && head.length >= 7 && !!headDate && !!ledgerTopDate;
   let state;
   if (badEntry) state = 'fail';
   else if (!shapeOk) state = 'fail';
@@ -54,7 +58,7 @@ ft('FT-78', 'docs', '台账_版本与HEAD_一致且无未提交占位', async (b
     kind: state === 'pass' ? undefined : state,
     reason: badEntry ? 'ledger-shape' : state === 'pending' ? 'ledger-lag' : state === 'fail' ? 'ledger-missing' : undefined,
     expect:
-      '《现状》有版本号、《更新记录》顶部条目已回填当前 HEAD 的 hash、没有「（未提交）」占位；' +
+      '《更新记录》顶部条目已回填当前 HEAD 的 hash、没有「（未提交）」占位；' +
       '若顶部条目日期等于 HEAD 提交日期但尚无 hash，则视为**在途**（pending/ledger-lag），不算漏记',
     actual: {
       version, head, headCommitDate: headDate, ledgerTopDate, ledgerState: state,
@@ -62,7 +66,7 @@ ft('FT-78', 'docs', '台账_版本与HEAD_一致且无未提交占位', async (b
       badEntry: badEntry ? { line: badEntry.line, content: badEntry.text.slice(0, 120) } : null,
       note:
         'ledgerState: pass=已同步 / pending=提交与回填之间的在途窗口（不是缺陷）/ fail=台账日期早于 HEAD，真的漏记。' +
-        'ftCountInDoc 只登记不判：文档里的自研用例条数属历史口径，用于发现文档不同步',
+        'version 与 ftCountInDoc 只登记不判：版本注记已按用户约定退役，用例条数属历史口径，均用于发现文档不同步',
     },
   };
 });
