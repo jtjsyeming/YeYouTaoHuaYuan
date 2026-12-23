@@ -1,10 +1,12 @@
 ﻿@page "/lianliankan"
 @using System.Text.Json
 @using Microsoft.AspNetCore.Components
+@using Microsoft.Extensions.Logging
 @using Microsoft.FluentUI.AspNetCore.Components
 @using jtjsym.Services
 @inject IJSRuntime JS
 @inject LianliankanLeaderboard Board
+@inject ILogger<LianLianKan> Logger
 @inject NavigationManager Nav
 @implements IAsyncDisposable
 
@@ -1450,9 +1452,9 @@
         {
             await JS.InvokeVoidAsync("localStorage.setItem", LlkKeys.BigTiles, bigTiles ? "1" : "0");
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnBigClicked/setBigTiles"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         StateHasChanged();                  // 类名在标记上，改完必须重画（服务端状态不在 DOM 里）
         await CenterBigAsync();
@@ -1474,9 +1476,9 @@
             bigModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/llkbig.js");
             await bigModule.InvokeAsync<int>("center", ".llk-big-wrap");
         }
-        catch (JSException) { bigModuleFailed = 1; }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { bigModuleFailed = 1; Logger.LogWarning(ex, "llk interop: {Op}", "CenterBigAsync/center"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     // ───────────────────── 重排过渡（D-31） ─────────────────────
@@ -1717,9 +1719,9 @@
             var pts = path.Points.Select(p => new[] { p.R, p.C }).ToArray();
             await lineModule.InvokeVoidAsync("drawPath", ".llk-board", pts, mode);
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "DrawLineAsync/drawPath"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     /// <summary>清掉还在飘的线（④ 层用）。模块没加载过就不必调。</summary>
@@ -1731,9 +1733,9 @@
         {
             await lineModule.InvokeVoidAsync("clear");
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "ClearLinesAsync/clear"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     // ───────────────────────── 玩法遮罩（H-015） ─────────────────────────
@@ -1746,9 +1748,9 @@
         {
             await JS.InvokeVoidAsync("localStorage.setItem", LlkKeys.RulesSeen, "1");
         }
-        catch (JSException) { }                         // 隐私模式：这次照样开局，下次再弹一次
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnRulesStartClicked/setRulesSeen"); }                         // 隐私模式：这次照样开局，下次再弹一次
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         if (!disposed) StateHasChanged();
     }
@@ -1813,9 +1815,9 @@
                 var nick = await JS.InvokeAsync<string?>("localStorage.getItem", LlkKeys.Nickname);
                 if (!string.IsNullOrWhiteSpace(nick)) nameInput = nick;
             }
-            catch (JSException) { }
-            catch (JSDisconnectedException) { }
-            catch (ObjectDisposedException) { }
+            catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnAfterRenderAsync/getNickname"); }
+            catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+            catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
             isBestLoaded = true;
             StateHasChanged();
@@ -1836,9 +1838,9 @@
                     shuffleInMs = 0;
                 }
             }
-            catch (JSException) { }                     // 降级：保留 220/250（有动画，但流程正常）
-            catch (JSDisconnectedException) { }
-            catch (ObjectDisposedException) { }
+            catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnAfterRenderAsync/probeReducedMotion"); }                     // 降级：保留 220/250（有动画，但流程正常）
+            catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+            catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
         }
 
         // ② 恢复对局（结构闸 + 期号闸；死局交给重排，不丢档）
@@ -1891,10 +1893,10 @@
                     }
                 }
             }
-            catch (JSException) { }
-            catch (JsonException) { }                   // 半截 JSON
-            catch (JSDisconnectedException) { }
-            catch (ObjectDisposedException) { }
+            catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnAfterRenderAsync/restoreSession"); }
+            catch (JsonException) { }                   // 半截 JSON；H-028/C-134 A 类预期静默
+            catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+            catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
             finally
             {
                 isRestoring = false;                    // 任何失败路径都不能把页面永久卡在恢复态
@@ -1914,9 +1916,9 @@
             {
                 bigTiles = await JS.InvokeAsync<string?>("localStorage.getItem", LlkKeys.BigTiles) == "1";
             }
-            catch (JSException) { }
-            catch (JSDisconnectedException) { }
-            catch (ObjectDisposedException) { }
+            catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnAfterRenderAsync/getBigTiles"); }
+            catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+            catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
             if (bigTiles)
             {
@@ -1934,9 +1936,9 @@
                 var seen = await JS.InvokeAsync<string?>("localStorage.getItem", LlkKeys.RulesSeen);
                 showRules = string.IsNullOrEmpty(seen);
             }
-            catch (JSException) { showRules = true; }   // 隐私模式：宁可每次弹一次，也别让人无从下手
-            catch (JSDisconnectedException) { showRules = true; }
-            catch (ObjectDisposedException) { }
+            catch (JSException ex) { showRules = true; Logger.LogWarning(ex, "llk interop: {Op}", "OnAfterRenderAsync/getRulesSeen"); }   // 隐私模式：宁可每次弹一次，也别让人无从下手
+            catch (JSDisconnectedException) { showRules = true; }                    // H-028/C-134 A 类预期静默
+            catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
             if (!disposed) StateHasChanged();
         }
@@ -1948,9 +1950,9 @@
             selfRef ??= DotNetObjectReference.Create(this);
             await visibilityModule.InvokeVoidAsync("register", selfRef);
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnAfterRenderAsync/visibilityRegister"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         // ⑤ sprite 可用性探测（H-016 / D-33 / D-34）。放最后：它不阻塞恢复对局、不阻塞遮罩判定，
         //    也不参与排版（降级只切 class）。
@@ -1971,9 +1973,9 @@
                     "applySpriteFallback", ".llk-board", "/Images/llk/faces.png", SpriteProbeMs);
             }
         }
-        catch (JSException) { }                     // 探测本身失败就不降级：退化为现状（格子仍是米纸底）
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnAfterRenderAsync/applySpriteFallback"); }                     // 探测本身失败就不降级：退化为现状（格子仍是米纸底）
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     // ───────────────────────── 重排过渡（D-31） ─────────────────────────
@@ -2034,9 +2036,9 @@
             var payload = moves.Select(m => new[] { m.From, m.To }).ToArray();
             await shuffleModule.InvokeVoidAsync("playShuffle", ".llk-board", payload);
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "PlayShuffleAsync/playShuffle"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     /// <summary>
@@ -2052,8 +2054,8 @@
         {
             StateHasChanged();
         }
-        catch (ObjectDisposedException) { }             // 须排在前面：它是 InvalidOperationException 的子类
-        catch (InvalidOperationException) { }
+        catch (ObjectDisposedException) { }             // 须排在前面：它是 InvalidOperationException 的子类；H-028/C-134 A 类预期静默
+        catch (InvalidOperationException) { }                    // H-028/C-134 A 类预期静默
     }
 
     // ───────────────────────── 交互 ─────────────────────────
@@ -2285,14 +2287,15 @@
                 // 记住名字：下次进来预填，省得每次重敲。存的是**归一后**的值（与榜上一致）
                 await JS.InvokeVoidAsync("localStorage.setItem", LlkKeys.Nickname, rec.Name);
             }
-            catch (JSException) { }
-            catch (JSDisconnectedException) { }
-            catch (ObjectDisposedException) { }
+            catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "OnSubmitNameClicked/setNickname"); }
+            catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+            catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
         }
-        catch (JSDisconnectedException) { }             // circuit 已死：改 UI 无意义
-        catch (ObjectDisposedException) { }
-        catch (Exception)
+        catch (JSDisconnectedException) { }             // circuit 已死：改 UI 无意义；H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
+        catch (Exception ex)
         {
+            Logger.LogError(ex, "llk interop: {Op}", "OnSubmitNameClicked/submit");
             // 权限 / 路径 / IO / 未知一律同一句对外文案：访客不需要（也不该看到）内部路径与异常名
             submitError = LlkCopy.SubmitFailedLocal;
         }
@@ -2349,7 +2352,7 @@
             {
                 clockCts.Cancel();
             }
-            catch (ObjectDisposedException) { }
+            catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
             clockCts.Dispose();
             clockCts = null;
         }
@@ -2385,9 +2388,9 @@
                 });
             }
         }
-        catch (OperationCanceledException) { }          // 停表 / Dispose：正常路径
-        catch (ObjectDisposedException) { }             // 组件已释放
-        catch (InvalidOperationException) { }           // circuit 已断，InvokeAsync 无法排队
+        catch (OperationCanceledException) { }          // 停表 / Dispose：正常路径；H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }             // 组件已释放；H-028/C-134 A 类预期静默
+        catch (InvalidOperationException) { }           // circuit 已断，InvokeAsync 无法排队；H-028/C-134 A 类预期静默
     }
 
     /// <summary>
@@ -2440,9 +2443,9 @@
 
             return value;
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "ReadBestAsync/getBest"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
         return null;
     }
 
@@ -2456,9 +2459,9 @@
             // 键随 BestKey 走：今日覆盖主键、历史关写自己的子键，两者互不影响（P-105）。
             await JS.InvokeVoidAsync("localStorage.setItem", BestKey, LianliankanCore.BestJson(issue, best.Value));
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "PersistBestAsync/setBest"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     // ───────────────────────── 会话快照 ─────────────────────────
@@ -2473,9 +2476,9 @@
             var json = JsonSerializer.Serialize(game.ToSnapshot(elapsedSec, startedAt));
             await JS.InvokeVoidAsync("sessionStorage.setItem", LlkKeys.Session, json);
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "SaveSessionAsync/setSession"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     private async Task RemoveSessionAsync()
@@ -2486,9 +2489,9 @@
         {
             await JS.InvokeVoidAsync("sessionStorage.removeItem", LlkKeys.Session);
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "RemoveSessionAsync/removeSession"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
     }
 
     public async ValueTask DisposeAsync()
@@ -2504,41 +2507,41 @@
         {
             if (visibilityModule is not null) await visibilityModule.InvokeVoidAsync("unregister");
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "DisposeAsync/unregister"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         try
         {
             if (visibilityModule is not null) await visibilityModule.DisposeAsync();
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "DisposeAsync/disposeVisibility"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         try
         {
             if (lineModule is not null) await lineModule.DisposeAsync();
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "DisposeAsync/disposeLine"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         try
         {
             if (shuffleModule is not null) await shuffleModule.DisposeAsync();
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "DisposeAsync/disposeShuffle"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         try
         {
             if (bigModule is not null) await bigModule.DisposeAsync();
         }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-        catch (ObjectDisposedException) { }
+        catch (JSException ex) { Logger.LogWarning(ex, "llk interop: {Op}", "DisposeAsync/disposeBig"); }
+        catch (JSDisconnectedException) { }                    // H-028/C-134 A 类预期静默
+        catch (ObjectDisposedException) { }                    // H-028/C-134 A 类预期静默
 
         selfRef?.Dispose();
     }
