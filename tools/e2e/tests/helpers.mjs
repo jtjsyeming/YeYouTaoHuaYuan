@@ -62,15 +62,26 @@ export function note(id, detail) {
  *   没有一处比对字符串全文，所以加后缀不会让任何既有用例改判。
  */
 /**
- * 框架级噪声白名单（P-174 / 《67》§3.2）。**每条必须带登记日期 + 复现率 + 到期复核日期**，
+ * 框架级噪声白名单（P-174 / 《67》§3.2；P-017 定性收口见《78》§5）。**每条必须带登记日期 + 复现率 + 到期复核日期**，
  * 由 `FT-104` 机械校验；**禁止全匹配型通配正则（`.+` / `.*` 单用）**（那等于把 pageerror 全吞了）。
+ *
+ * P-017 根因（2026-12-23 定性）：Blazor Server 跨页导航 / 电路拆除期，SignalR 连接已关闭而全局事件监听与
+ * JS interop 回调尚未清理，旧 circuit 的 `getInteropMethods` 找不到已注销 renderer、或向非 Connected 状态连接
+ * 发送 interop 数据；两条报错同源，页面功能全部正常（NF-01 8 页 + 三游戏抽查全 OK）。
+ * 上游：dotnet/aspnetcore#56813（https://github.com/dotnet/aspnetcore/issues/56813，renderer 未注册堆栈与
+ * dispatchGlobalEventToAllElements → getInteropMethods 根因讨论）、#57730、#58385；均未给出明确修复版本，
+ * .NET 8 本机已是最新补丁 8.0.34（SDK 8.0.428）。实验矩阵（每变量 30 次，firefox NF-01）：
+ * T3 基线 7/30、T2 settle 1200/1600→2000 为 8/30（耗时 3.7m→5.2m/10 次，约 +40%），H-B 不成立；
+ * 故不修框架、不加等待，按条登记噪声并保留 noiseCount 留痕（FT-104 逐条对照不变）。
  *
  * 白名单只影响"是否计入判据"，**不影响留痕**：被命中的条目进 `errs.noise`，
  * `NF-01` 的 `actual` 会如实报出条数 —— 看不见的过滤就是这个方案要治的病本身。
  */
 export const FRAMEWORK_NOISE = [
-  // 2026-11-06 登记，2026-12-05 复现率 5/6；到期复核 2027-01-05
+  // 2026-11-06 登记，2026-12-05 复现率 5/6，2026-12-23 实测 13/60 伴随出现；到期复核 2027-01-05
   /No interop methods are registered for renderer \d+/, // Blazor Server 跨页导航/电路拆除期竞态
+  // 2026-12-23 登记，2026-12-23 基线复现率 7/30、T2 8/30；到期复核 2027-01-23
+  /Cannot send data if the connection is not in the 'Connected' State\./, // 同源：连接已关而 interop 回调未清理
 ];
 
 export function trackErrors(page, { ignore = [] } = {}) {

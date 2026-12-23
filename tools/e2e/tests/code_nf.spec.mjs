@@ -96,9 +96,11 @@ test.describe('CODE 编程挑战', () => {
 test.describe('NF 非功能', () => {
   test('NF-01 Firefox 兼容：8 页导航 + 三个游戏操作', async ({ page }) => {
     test.setTimeout(120_000);
-    // P-174：`No interop methods are registered for renderer N` 是 Blazor Server 跨页导航 /
-    // 电路拆除期的**框架级**竞态（2026-11-06 登记，12-05 复现率 5/6），与功能断言无关。
-    // ⚠ 白名单只让这一条不进判据，**不会把它藏起来**：条数如实进 detail 与 noiseCount。
+    // P-174 / P-017（定性收口见《78》§5）：`No interop methods are registered for renderer N`
+    // 与 `Cannot send data if the connection is not in the 'Connected' State.` 是 Blazor Server 跨页导航 /
+    // 电路拆除期同源的**框架级**竞态（上游 dotnet/aspnetcore#56813 等，.NET 8 无修复版本）；
+    // 实测基线 7/30、settle 加大至 2000ms 的 T2 为 8/30，与导航节奏无关，故不调整 settle。
+    // ⚠ 白名单只让这两条不进判据，**不会把它们藏起来**：条数如实进 detail 与 noiseCount。
     //   真前端异常仍然照红 —— 禁用通配正则由 FT-104 机械看守。
     const errs = trackErrors(page, { ignore: FRAMEWORK_NOISE });
     const log = [];
