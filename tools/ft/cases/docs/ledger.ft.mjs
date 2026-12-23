@@ -24,6 +24,14 @@ ft('FT-78', 'docs', '台账_版本与HEAD_一致且无未提交占位', async (b
   // 被当成真占位，hashOk 却已是 true，自相矛盾的假红。标题行才是稳定锚：
   // 实测全部 27 条目标题都已回填、零个（未提交），正文里提这四个字的都是历史叙述。
   const entries = log.split('\n').filter(l => /^## \d{4}-\d{2}-\d{2}\s/.test(l));
+  // P-184 / 《77》§2.2：顶部 12 条三段式内容校验（日期 + hash 或合法占位 + 非空简介）。
+  // 只判形态，不判简介写得好不好（那是人审，不是机械闸）；行号取文件物理行，方便一眼定位。
+  const ENTRY_SHAPE = /^## (\d{4}-\d{2}-\d{2})\s+(\S{7,40})\s+(.{2,})$/;
+  const badEntry = log.split('\n')
+    .map((text, line) => ({ text, line: line + 1 }))
+    .filter(x => /^## \d{4}-\d{2}-\d{2}\s/.test(x.text))
+    .slice(0, 12)
+    .find(x => !ENTRY_SHAPE.test(x.text)) ?? null;
   const top = entries.slice(0, 12).join('\n');
   const hashOk = !!head && top.includes(head);
   const pending = (top.match(/（未提交）/g) || []).length;
@@ -34,22 +42,24 @@ ft('FT-78', 'docs', '台账_版本与HEAD_一致且无未提交占位', async (b
   const ftCountInDoc = /自研 FT 套件（\*{0,2}(\d+) 条/.exec(status)?.[1] ?? null;
 
   // 形态判据（恒可判）：这几个不成立就是真错误，没有相位可讲。
-  const shapeOk = !!version && pending === 0 && head.length >= 7 && !!headDate && !!ledgerTopDate;
+  const shapeOk = !!version && pending === 0 && head.length >= 7 && !!headDate && !!ledgerTopDate && !badEntry;
   let state;
-  if (!shapeOk) state = 'fail';
+  if (badEntry) state = 'fail';
+  else if (!shapeOk) state = 'fail';
   else if (ledgerTopDate < headDate) state = 'fail';        // 台账停在更早那天 ⇒ 这次提交真的没记
   else state = hashOk ? 'pass' : 'pending';                 // 同一天/更新但没 hash ⇒ 在途（刚提交，还没轮到抄）
 
   return {
     pass: state === 'pass',
     kind: state === 'pass' ? undefined : state,
-    reason: state === 'pending' ? 'ledger-lag' : state === 'fail' ? 'ledger-missing' : undefined,
+    reason: badEntry ? 'ledger-shape' : state === 'pending' ? 'ledger-lag' : state === 'fail' ? 'ledger-missing' : undefined,
     expect:
       '《现状》有版本号、《更新记录》顶部条目已回填当前 HEAD 的 hash、没有「（未提交）」占位；' +
       '若顶部条目日期等于 HEAD 提交日期但尚无 hash，则视为**在途**（pending/ledger-lag），不算漏记',
     actual: {
       version, head, headCommitDate: headDate, ledgerTopDate, ledgerState: state,
       hashOk, pendingCount: pending, ftCountInDoc,
+      badEntry: badEntry ? { line: badEntry.line, content: badEntry.text.slice(0, 120) } : null,
       note:
         'ledgerState: pass=已同步 / pending=提交与回填之间的在途窗口（不是缺陷）/ fail=台账日期早于 HEAD，真的漏记。' +
         'ftCountInDoc 只登记不判：文档里的自研用例条数属历史口径，用于发现文档不同步',
