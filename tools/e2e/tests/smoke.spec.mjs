@@ -47,6 +47,49 @@ test.describe('冒烟集（28 条 P0）', () => {
       check('TRIS-23', false, `${logPath} 存在但不像站点日志（${baseBuf.length} 字节、无 "Now listening on"）`);
       return;
     }
+    // ②.5 P-180 / 《77》§2.1：日志新鲜度判据，堵住"上月旧日志含哨兵 + 零增量 ⇒ 判绿"的盲区。
+    // 锚点：site-runner.mjs 的 event('launch', { at: ISO, ... })（P-176 §5.4 事件流）。
+    // 窗口默认 2 小时（全量批 30 分钟量级，余量充足），TRIS23_MAX_AGE_MS 可覆盖。
+    const maxAgeMs = Number(process.env.TRIS23_MAX_AGE_MS ?? 7_200_000);
+    const eventsPath = path.resolve(import.meta.dirname, '..', 'site-events.log');
+    const nowMs = Date.now();
+    const logMtimeMs = fs.statSync(logPath).mtimeMs;
+    const fixHint = '修法：重新起站（让站点日志与看护事件配对），或按 README 设 JTJSYM_SITE_LOG 指向本次站点日志';
+
+    if (fs.existsSync(eventsPath)) {
+      // managed 模式：事件流在 ⇒ 同时判 (a) launch 新鲜度与 (b) 站点日志 mtime ≥ launch 时间。
+      const lines = fs.readFileSync(eventsPath, 'utf8').split(/\r?\n/).filter(Boolean);
+      let launchAtMs = null;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        try {
+          const ev = JSON.parse(lines[i]);
+          if (ev.event === 'launch' && ev.at) { launchAtMs = Date.parse(ev.at); break; }
+        } catch { /* 半截行跳过 */ }
+      }
+      if (launchAtMs === null || Number.isNaN(launchAtMs)) {
+        check('TRIS-23', false,
+          `${eventsPath} 无有效 launch 事件（旧文件冒充/日志与看护不配对）；日志 mtime=${new Date(logMtimeMs).toISOString()}，`
+          + `窗口=${maxAgeMs}ms。${fixHint}`);
+        return;
+      }
+      const ageMs = nowMs - launchAtMs;
+      const paired = logMtimeMs >= launchAtMs;
+      if (ageMs < 0 || ageMs > maxAgeMs || !paired) {
+        check('TRIS-23', false,
+          `旧文件冒充/日志与看护不配对：launch=${new Date(launchAtMs).toISOString()}（距今 ${ageMs}ms，阈值 ${maxAgeMs}ms），`
+          + `站点日志 mtime=${new Date(logMtimeMs).toISOString()}（${paired ? '≥' : '<'} launch）。${fixHint}`);
+        return;
+      }
+    } else {
+      // 外部起站 / CI 自检起站：无事件流 ⇒ 退化为仅判站点日志 mtime 新鲜度。
+      const ageMs = nowMs - logMtimeMs;
+      if (ageMs < 0 || ageMs > maxAgeMs) {
+        check('TRIS-23', false,
+          `旧文件冒充：站点日志 mtime=${new Date(logMtimeMs).toISOString()}（距今 ${ageMs}ms，阈值 ${maxAgeMs}ms）。${fixHint}`);
+        return;
+      }
+    }
+
     const baseBytes = baseBuf.length;             // ③ 真·字节基线（Buffer.length，不是字符串 length）
 
     await open(page, '/tetris', 1200);

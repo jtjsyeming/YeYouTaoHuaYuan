@@ -121,6 +121,7 @@ jobs:
           # P-179：日志必须落在 tools/e2e/jtjsym-site.log（本 step 的 cwd）—— 下面 Playwright 会
           #   复用这个实例（reuseExistingServer: true ⇒ webServer 的 command 不执行），TRIS-23 只认这个
           #   路径（或 JTJSYM_SITE_LOG）；写 /tmp 会让四条起站路径的日志口径分叉，夜间全量首跑即红。
+          # P-180 / 《77》§2.1：本步骤刚起站，日志 mtime 天然新鲜，TRIS-23 的 2h 窗口判据在此天然满足。
           nohup dotnet run --project ../../jtjsym/jtjsym --no-launch-profile \
                 --environment Development --urls http://localhost:14074 > jtjsym-site.log 2>&1 &
           # 90 × 2s = 180s：全新 runner 上首次 `dotnet run` 要先 restore + build，

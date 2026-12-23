@@ -55,7 +55,9 @@ const argOf = (f, d = null) => {
 
 const say = (...a) => console.error('[site-runner]', ...a);   // 一切诊断走 stderr，stdout 只留 BASE_URL=
 
-/** 追加一条机器可读事件；写失败不能影响看护本身。 */
+/** 追加一条机器可读事件；写失败不能影响看护本身。
+ *  P-180 / 《77》§2.1：event('launch', …) 自带的 `at: ISO 时间戳`（第 61 行）正式成为
+ *  TRIS-23 的日志新鲜度判据来源 —— 看护事件流与站点日志现在必须配对，旧文件不能再冒充。 */
 const event = (name, extra = {}) => {
   try {
     fs.appendFileSync(EVENT_LOG, JSON.stringify({ at: new Date().toISOString(), event: name, ...extra }) + '\n', 'utf8');
