@@ -45,6 +45,9 @@
         </div>
     </div>
 
+    @* D-47 / C-133：JS.Error 采集放在 blazor.server.js 之前 —— 越早注册越能兜住启动期异常；
+       DotNet.invokeMethodAsync 只在异常回调里才用到，此时脚本已加载。 *@
+    <script src="js/diag.js" asp-append-version="true"></script>
     <script src="_framework/blazor.server.js"></script>
 
     @* ───────── D-39 / P0：真机诊断条（只在 ?diag=1 时出现，长期保留） ─────────
