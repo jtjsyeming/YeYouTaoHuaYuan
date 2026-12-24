@@ -267,6 +267,7 @@ export function init(canvas, hooks = {}) {
     hooks, planets: [], orbs: [], stars: [], selected: new Set(),
     winner: null, elapsed: 0, uid: 1, aiT: { red: 2.0, blue: 3.2 }, drag: null,
     rafId: null, last: performance.now(), disposed: false, hudAt: -1,
+    lastDead: [],                              // D-134：最近一次死亡回收快照（供 FT-111 核对 0 血终端态）
   };
 
   function reset() {
@@ -297,6 +298,7 @@ export function init(canvas, hooks = {}) {
       r: strong ? ORB_R.strong : ORB_R.normal,
       speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
       mode: 'garrison', planet: p, ring: 0, angle: a, icd: 0, tx: 0, ty: 0,
+      drainAcc: 0,                           // R5 / D-134：攻城离散滴血累加器（攒满 1s 扣整 1 滴）
     };
     p.garrison.push(o); g.orbs.push(o);
   }
@@ -421,8 +423,14 @@ export function init(canvas, hooks = {}) {
         o.angle += (o.speed / orbitR2) * dt;
         o.x = p.x + Math.cos(o.angle) * orbitR2;
         o.y = p.y + Math.sin(o.angle) * orbitR2;
-        p.hp -= dt; o.hp -= dt; p.lastHitBy = o.faction;       // R5 体-城 1+1/s
-        if (p.hp <= 0) planetFall(p);
+        // R5（D-134 细化）：离散滴血 —— 累加帧时长，攒满 1s 扣整 1 滴，保持血量恒为整数
+        p.lastHitBy = o.faction;                               // 归属判据每帧保留（取最后攻击方）
+        o.drainAcc += dt;
+        while (o.drainAcc >= 1) {
+          o.drainAcc -= 1;
+          p.hp -= 1; o.hp -= 1;                                // 双方各扣整 1 滴
+        }
+        if (p.hp <= 0) planetFall(p);                          // 滴血后判定，移出原帧首位置
       }
     }
     // ③ R4 体-体互撞：不同阵营重叠各扣 1 血（带 ICD）
@@ -442,6 +450,7 @@ export function init(canvas, hooks = {}) {
     // ④ 死亡清理
     if (g.orbs.some(o => o.hp <= 0)) {
       const dead = new Set(g.orbs.filter(o => o.hp <= 0));
+      g.lastDead = [...dead].map(o => ({ id: o.id, hp: o.hp, faction: o.faction }));
       g.orbs = g.orbs.filter(o => o.hp > 0);
       for (const p of g.planets) p.garrison = p.garrison.filter(o => !dead.has(o));
       for (const o of dead) g.selected.delete(o);
@@ -675,10 +684,48 @@ export function init(canvas, hooks = {}) {
     planetFall: (index, lastHitBy) => {
       const p = g.planets[index];
       if (!p) return null;
-      p.hp = 0.1; p.lastHitBy = lastHitBy || 'red';
+      p.hp = 0.1; if (lastHitBy) p.lastHitBy = lastHitBy;   // 未传时保留攻城产生的 lastHitBy（D-134 FT-111）
       planetFall(p); draw();
       return { id: p.id, level: p.level, skin: p.skin, owner: p.owner };
     },
+    // D-134 / FT-111（PW-07）：构造确定性攻城态，并同步步进 update 验证整数滴血
+    attackSetup: (index, specs = [{ faction: 'red', strong: true }], owner) => {
+      const p = g.planets[index];
+      if (!p) return null;
+      g.orbs = []; g.selected.clear(); g.winner = null; g.lastDead = [];
+      for (const q of g.planets) {
+        q.owner = null; q.garrison = []; q.lastHitBy = null; q.hp = q.maxHp;
+        q.acc = -1000; q.accS = -1000;                       // 屏蔽生产累加器，避免额外体干扰滴血序列
+      }
+      g.aiT = { red: 999, blue: 999 };                       // 屏蔽 AI 派兵
+      p.owner = owner === undefined ? (specs[0]?.faction || 'red') : owner;
+      for (const s of specs) {
+        const strong = s.strong !== false;
+        const o = {
+          id: g.uid++, faction: s.faction || 'red', hp: strong ? STRONG_HP : 1, strong,
+          r: strong ? ORB_R.strong : ORB_R.normal,
+          speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
+          mode: 'attack', planet: p, ring: 0, angle: g.orbs.length * 0.7, icd: 0, tx: 0, ty: 0,
+          drainAcc: s.drainAcc || 0,
+        };
+        o.x = p.x + Math.cos(o.angle) * (p.r + 8);
+        o.y = p.y + Math.sin(o.angle) * (p.r + 8);
+        g.orbs.push(o);
+      }
+      draw();
+      return debug.attackProbe();
+    },
+    step: (dt, times = 1) => {
+      for (let i = 0; i < times; i++) update(dt);
+      draw();
+      return debug.attackProbe();
+    },
+    attackProbe: () => ({
+      planets: g.planets.map(p => ({ hp: p.hp, owner: p.owner, lastHitBy: p.lastHitBy })),
+      orbs: g.orbs.map(o => ({ id: o.id, faction: o.faction, hp: o.hp, strong: o.strong,
+        mode: o.mode, drainAcc: o.drainAcc })),
+      lastDead: g.lastDead.slice(),
+    }),
     forceWinner: f => { g.winner = f; notifyWinner(f); draw(); return g.winner; },
     restart: () => { reset(); draw(); return debug.state(); },
     rafActive: () => g.rafId !== null,

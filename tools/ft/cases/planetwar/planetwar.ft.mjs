@@ -175,3 +175,69 @@ ft('FT-110', 'planetwar', 'PW-06 dispose 后无 rAF / 监听残留（切页回�
     };
   } finally { await bc.close(); }
 });
+
+ft('FT-111', 'planetwar', 'PW-07 整数滴血判据：特级体攻城离散 tick（R5 / D-134）', async (browser, ctx) => {
+  const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
+  const staticOk = src.includes('drainAcc') && src.includes('String(o.hp)')
+    && !/p\.hp\s*-=\s*dt/.test(src) && !/o\.hp\s*-=\s*dt/.test(src);
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      const DT = 0.25, STEPS_PER_SEC = 4;                 // 0.25 为二进制精确值，避免 0.1 累加浮点误差
+      // ① 单特级体攻城 ≥6s：o.hp 序列 4,3,2,1,0；p.hp 每 tick 恰 -1；全整数
+      const init1 = D.attackSetup(4, [{ faction: 'red', strong: true }], 'blue');
+      const orbId = init1.orbs[0].id;
+      const hpSeries = [], planetSeries = [], allInt = [];
+      let probe = init1;
+      for (let s = 1; s <= 6; s++) {
+        for (let k = 0; k < STEPS_PER_SEC; k++) {
+          probe = D.step(DT);
+          for (const o of probe.orbs) allInt.push(o.hp);
+          for (const p of probe.planets) allInt.push(p.hp);
+        }
+        const orb = probe.orbs.find(o => o.id === orbId);
+        const dead = probe.lastDead.find(o => o.id === orbId);
+        hpSeries.push(orb ? orb.hp : (dead ? dead.hp : null));
+        planetSeries.push(probe.planets[4].hp);
+      }
+      const orbGoneAtTick5 = hpSeries[4] === 0 && !probe.orbs.some(o => o.id === orbId);
+      const noDrainAfterTick5 = planetSeries[5] === planetSeries[4];
+      // ② 双体攻城：星球每秒 -2、段内阶梯不变化
+      D.attackSetup(4, [{ faction: 'red', strong: true }, { faction: 'red', strong: true }], 'blue');
+      const dual = [], dualMid = [];
+      for (let s = 1; s <= 3; s++) {
+        for (let k = 0; k < STEPS_PER_SEC; k++) dualMid.push(D.step(DT).planets[4].hp);
+        dual.push(D.attackProbe().planets[4].hp);
+      }
+      // ③ 归属判据：两阵营先后攻同一中立星，lastHitBy 每帧取最后攻击方不回退
+      const flip = [];
+      for (const order of [['red', 'blue'], ['blue', 'red']]) {
+        D.attackSetup(4, order.map(f => ({ faction: f, strong: true })), null);
+        const pr = D.step(DT);
+        const lastHitBy = pr.planets[4].lastHitBy;
+        const fall = D.planetFall(4);                     // 不传参，沿用攻城产生的 lastHitBy
+        flip.push({ order, lastHitBy, ownerAfterFall: fall.owner,
+          hpInt: Number.isInteger(pr.planets[4].hp) && pr.orbs.every(o => Number.isInteger(o.hp)) });
+      }
+      return { hpSeries, planetSeries, allInt, orbGoneAtTick5, noDrainAfterTick5,
+        dual, dualMid, flip, headDisplay: hpSeries.map(v => String(v)) };
+    });
+    const seqOk = JSON.stringify(r.hpSeries.slice(0, 5)) === JSON.stringify([4, 3, 2, 1, 0]);
+    const planetOk = JSON.stringify(r.planetSeries) === JSON.stringify([49, 48, 47, 46, 45, 45]);
+    const intOk = r.allInt.every(Number.isInteger) && !r.headDisplay.some(s => s.includes('.'));
+    const dualOk = JSON.stringify(r.dual) === JSON.stringify([48, 46, 44])
+      && r.dualMid.every(Number.isInteger)
+      && r.dualMid.every((v, i) => i === 0 || i % 4 === 3 || v === r.dualMid[i - 1]);
+    const flipOk = r.flip.every((f, i) => f.hpInt && f.lastHitBy === f.order[1] && f.ownerAfterFall === f.order[1]);
+    return {
+      pass: staticOk && ready.ok && seqOk && planetOk && intOk && r.orbGoneAtTick5
+        && r.noDrainAfterTick5 && dualOk && flipOk && errs.length === 0,
+      expect: '源码无 p.hp/o.hp -= dt；单特级体 o.hp 恰 4,3,2,1,0 且头显无小数点，planet 每秒 -1；双体每秒 -2 阶梯离散；第 5 tick 死亡回收后不再扣血；lastHitBy 每帧取最后攻击方',
+      actual: { ready: ready.ok, staticOk, seqOk, planetOk, intOk, dualOk, flipOk,
+        ...r, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
