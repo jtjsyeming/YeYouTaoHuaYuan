@@ -104,11 +104,11 @@ test.describe('冒烟集（28 条 P0）', () => {
       + (bad ? `；片段：${added.slice(0, 300)}` : '（增量为 0 属正常：Microsoft.AspNetCore 级别为 Warning）'));
   });
 
-  test('NAV-01/NAV-02 首页与 7 项导航', async ({ page }) => {
+  test('NAV-01/NAV-02 首页与 8 项导航', async ({ page }) => {
     await open(page, '/');
     const h1 = (await page.textContent('h1').catch(() => '')) || '';
     const cardCount = await page.locator('.home-card').count();
-    check('NAV-01', h1.includes('欢迎来到夜游桃花源') && cardCount === 7, `h1="${h1.trim()}" 入口卡片=${cardCount}`);
+    check('NAV-01', h1.includes('欢迎来到夜游桃花源') && cardCount === 8, `h1="${h1.trim()}" 入口卡片=${cardCount}`);
 
     const navMap = [
       ['jtjsym', '/'],
@@ -118,6 +118,7 @@ test.describe('冒烟集（28 条 P0）', () => {
       ['俄罗斯方块', '/tetris'],
       ['扫雷', '/minesweeper'],
       ['连连看', '/llkcalendar'],
+      ['星球争夺战', '/planetwar'],
     ];
     const bad = [];
     for (const [text, path] of navMap) {
@@ -127,7 +128,7 @@ test.describe('冒烟集（28 条 P0）', () => {
       const url = new URL(page.url()).pathname;
       if (url !== path) bad.push(`${text}→${url}(期望${path})`);
     }
-    check('NAV-02', bad.length === 0, bad.length ? bad.join(' | ') : '6 项路由全部正确');
+    check('NAV-02', bad.length === 0, bad.length ? bad.join(' | ') : '8 项路由全部正确');
   });
 
   test('FISH-01/FISH-02/FISH-03 木鱼计数与装饰', async ({ page }) => {

@@ -14,7 +14,7 @@ import { existsSrc, existsDoc, readSrc, readDoc, ROOT, TEST_ROOT, DOC_ROOT, gitO
 ft('FT-14', 'meta', '320px 全部路由横向溢出', async browser => {
   const { ctx, page, errs } = await fresh(browser, { width: 320, height: 568 });
   const rows = [];
-  for (const p of ['/', '/counter', '/loveTime', '/game_2048', '/tetris', '/minesweeper', '/llkcalendar', '/lianliankan', '/coding_place']) {
+  for (const p of ['/', '/counter', '/loveTime', '/game_2048', '/tetris', '/minesweeper', '/llkcalendar', '/lianliankan', '/coding_place', '/planetwar']) {
     await open(page, p, 800);
     const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
     rows.push({ path: p, ...m, overflow: m.sw > m.cw });
@@ -27,7 +27,7 @@ ft('FT-14', 'meta', '320px 全部路由横向溢出', async browser => {
 ft('FT-15', 'meta', '路由 / 标题 / 备案链接 / 控制台异常', async browser => {
   const { ctx, page, errs } = await fresh(browser);
   const rows = [];
-  for (const p of ['/', '/counter', '/loveTime', '/game_2048', '/tetris', '/minesweeper', '/llkcalendar', '/lianliankan', '/coding_place', '/abc123']) {
+  for (const p of ['/', '/counter', '/loveTime', '/game_2048', '/tetris', '/minesweeper', '/llkcalendar', '/lianliankan', '/coding_place', '/planetwar', '/abc123']) {
     const resp = await page.goto(p, { waitUntil: 'domcontentloaded' });
     await sleep(420);
     rows.push({ path: p, status: resp?.status(), title: await page.title(), h1: (await page.textContent('h1').catch(() => ''))?.trim().slice(0, 24) });

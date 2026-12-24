@@ -1,0 +1,177 @@
+// H-032-4 / 《83》S6：星球争夺战自研 FT（PW-01~06 → FT-105~110）
+// 目录即分组（FT-66）；纯浏览器真实交互 + hooks.debug 确定性加速，不复制 runner 辅助。
+import { ft } from '../../runner/index.mjs';
+import { fresh, open, waitStable } from '../../runner/browser.mjs';
+import { readSrc } from '../../runner/static.mjs';
+
+const NAV = 'jtjsym/jtjsym/Shared/NavMenu.razor';
+const INDEX = 'jtjsym/jtjsym/Pages/Index.razor';
+
+/** 等 JS 模块 init 完成（P-039 口径：等就绪信号，不猜固定时长）。 */
+const waitReady = page => waitStable(page, () => !!window.__planetwar && !!window.__planetwar.state(),
+  { timeout: 15000, interval: 80 });
+
+/** 世界坐标 → 页面坐标（canvas 1600×1000 固定世界坐标，按包围盒缩放）。 */
+async function worldToPage(page, wx, wy) {
+  return page.evaluate(([x, y]) => {
+    const r = document.getElementById('pw-canvas').getBoundingClientRect();
+    return { x: r.left + x * r.width / 1600, y: r.top + y * r.height / 1000 };
+  }, [wx, wy]);
+}
+
+ft('FT-105', 'planetwar', 'PW-01 页面可达 + NavMenu/首页入口链接存在（H-032-1）', async (browser, ctx) => {
+  const nav = readSrc(NAV), home = readSrc(INDEX);
+  const staticOk = /Href="planetwar"/.test(nav) && /href="planetwar"/.test(home);
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    const resp = await page.goto(ctx.base + '/planetwar', { waitUntil: 'domcontentloaded' });
+    const h1 = await waitStable(page, () => document.querySelector('h1')?.textContent.trim() || null, { timeout: 8000 });
+    const navLink = await page.locator('nav a.fluent-nav-link', { hasText: '星球争夺战' }).count();
+    return {
+      pass: staticOk && resp?.status() === 200 && !!h1.ok && h1.value.includes('星球争夺战') && navLink === 1 && errs.length === 0,
+      expect: '静态双入口含 planetwar；/planetwar 返回 200、h1 与导航链接存在、无控制台异常',
+      actual: { staticOk, status: resp?.status(), h1: h1.value, navLink, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-106', 'planetwar', 'PW-02 canvas 初始化：非零尺寸 + 实际绘制 + 九宫开局（H-032-2）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 1000);
+    const ready = await waitReady(page);
+    const m = await page.evaluate(() => {
+      const cv = document.getElementById('pw-canvas');
+      const r = cv?.getBoundingClientRect();
+      const d = cv?.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let nonBg = 0;
+      for (let i = 0; i < d.length; i += 400) if (d[i] !== 11 || d[i + 1] !== 16 || d[i + 2] !== 32) nonBg++;
+      const hud = [...document.querySelectorAll('[data-pw-hud]')].map(e => e.textContent.trim());
+      const st = window.__planetwar?.state();
+      return { w: r ? Math.round(r.width) : 0, h: r ? Math.round(r.height) : 0,
+        nonBg, hud, planetCount: st?.planets.length ?? 0, orbCount: st?.orbCount ?? 0,
+        skinCount: window.__planetwar?.skinCount ?? 0,
+        levels: st?.planets.map(p => p.level), skins: st?.planets.map(p => p.skin) };
+    });
+    return {
+      pass: ready.ok && m.w > 0 && m.h > 0 && m.nonBg > 50 && m.planetCount === 9
+        && m.orbCount > 0 && m.skinCount === 10
+        && m.levels.every(v => v === 1) && m.skins.every(v => v === -1)
+        && m.hud.every(v => v !== '—') && errs.length === 0,
+      expect: 'init 后 canvas 非零尺寸且有实际绘制，九宫 9 星球全 L1/skin=-1，皮肤池 10 款，HUD 已解锁，无异常',
+      actual: { ready: ready.ok, ...m, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-107', 'planetwar', 'PW-03 圈选→派兵冒烟（Pointer 合成事件，R3）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    // 玩家星球在 (800,100)，守军绕星半径约 30~48；拖矩形 (700,0)→(900,200) 外接圆半径≈141，覆盖全部守军
+    const a = await worldToPage(page, 700, 0), b = await worldToPage(page, 900, 200);
+    await page.mouse.move(a.x, a.y); await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 6 }); await page.mouse.up();
+    const afterSelect = await page.evaluate(() => window.__planetwar.state());
+    // 点击中立星 (800,500) 派兵：飞行体应当产生，选中清空
+    const target = await worldToPage(page, 800, 500);
+    await page.mouse.click(target.x, target.y);
+    const afterSend = await page.evaluate(() => window.__planetwar.state());
+    return {
+      pass: ready.ok && afterSelect.selected > 0 && afterSend.selected === 0 && afterSend.flightCount > 0 && errs.length === 0,
+      expect: '两点矩形外接圆只选中玩家能量体（selected>0）；点击目标星球后 selected 清零且产生飞行体',
+      actual: { ready: ready.ok, selectedBefore: afterSelect.selected,
+        selectedAfter: afterSend.selected, flightCount: afterSend.flightCount, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-108', 'planetwar', 'PW-04 L4 皮肤定款与易主不换肤（R14-1~4，H-032-3）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      const before = D.state().planets.map(p => p.skin);
+      const l4 = D.feedToL4(1, 'player');                 // 玩家星喂满到 L4
+      const fallNeutral = D.planetFall(1, 'red');         // 有主 → 中立
+      const fallRed = D.planetFall(1, 'red');             // 中立 → 归红方
+      const aiRed = D.feedToL4(0, 'red');                 // AI 红方同规则
+      const aiBlue = D.feedToL4(2, 'blue');               // AI 蓝方同规则
+      return { before, l4, fallNeutral, fallRed, aiRed, aiBlue, skinCount: D.skinCount };
+    });
+    const skinOk = v => Number.isInteger(v) && v >= 0 && v < r.skinCount;
+    return {
+      pass: ready.ok && r.before.every(v => v === -1) && skinOk(r.l4.skin)
+        && r.l4.level === 4 && r.l4.maxHp === 200 && r.l4.r === 43
+        && r.fallNeutral.owner === null && r.fallNeutral.skin === r.l4.skin
+        && r.fallRed.owner === 'red' && r.fallRed.skin === r.l4.skin
+        && skinOk(r.aiRed.skin) && skinOk(r.aiBlue.skin) && errs.length === 0,
+      expect: '升 L4 瞬间从 10 款随机定款；易主转中立与归红方均不换肤；红蓝 AI 同规则定款',
+      actual: { ready: ready.ok, ...r, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-109', 'planetwar', 'PW-05 胜负横幅与重开局清场（R8 / R14-3）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    await page.evaluate(() => window.__planetwar.feedToL4(1, 'player'));
+    await page.evaluate(() => window.__planetwar.forceWinner('player'));
+    const banner = await waitStable(page, () => {
+      const e = document.querySelector('.pw-overlay');
+      return e ? (e.textContent || '').trim() : null;
+    }, { timeout: 8000 });
+    await page.locator('.pw-overlay-btn').click();
+    const after = await waitStable(page, () => {
+      const s = window.__planetwar?.state();
+      return s && s.winner === null && s.planets.every(p => p.level === 1 && p.skin === -1) ? s : null;
+    }, { timeout: 8000 });
+    const overlayGone = await page.locator('.pw-overlay').count() === 0;
+    return {
+      pass: ready.ok && banner.ok && banner.value.includes('玩家统一银河') && !!after.ok && overlayGone && errs.length === 0,
+      expect: '胜负回调弹出 Blazor 横幅；点「再来一局」横幅消失，9 星全回 L1、skin=-1',
+      actual: { ready: ready.ok, banner: banner.value, overlayGone,
+        afterWinner: after.value?.winner, afterLevels: after.value?.planets.map(p => p.level),
+        afterSkins: after.value?.planets.map(p => p.skin), errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-110', 'planetwar', 'PW-06 dispose 后无 rAF / 监听残留（切页回收，D-46）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser, { width: 1400, height: 1000 }, () => {
+    window.__pwRaf = { req: 0, cancel: 0 };
+    const or = window.requestAnimationFrame, oc = window.cancelAnimationFrame;
+    window.requestAnimationFrame = function (cb) { window.__pwRaf.req++; return or.call(this, cb); };
+    window.cancelAnimationFrame = function (id) { window.__pwRaf.cancel++; return oc.call(this, id); };
+  });
+  try {
+    // 必须走 Blazor SPA 导航（点击 NavLink）：整页 goto 直接卸载文档，不会触发组件 DisposeAsync
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const baseCount = await page.evaluate(() => window.__planetwar.disposeCount());
+    for (let i = 0; i < 10; i++) {
+      await page.locator('nav a.fluent-nav-link', { hasText: '按下试试' }).first().click();
+      await page.waitForFunction(() => !window.__planetwar, null, { timeout: 8000 }).catch(() => {});
+      await page.locator('nav a.fluent-nav-link', { hasText: '星球争夺战' }).first().click();
+      await waitReady(page);
+    }
+    await page.locator('nav a.fluent-nav-link', { hasText: '按下试试' }).first().click();
+    await page.waitForFunction(() => !window.__planetwar, null, { timeout: 8000 }).catch(() => {});
+    const disposed = await page.evaluate(() => window.__planetwarDisposed || 0);
+    const rafBefore = await page.evaluate(() => window.__pwRaf.req);
+    await new Promise(r => setTimeout(r, 300));
+    const raf = await page.evaluate(() => ({ ...window.__pwRaf, hasDebug: !!window.__planetwar }));
+    return {
+      pass: ready.ok && disposed - baseCount >= 10 && raf.cancel > 0 && !raf.hasDebug
+        && raf.req - rafBefore <= 2 && errs.length === 0,
+      expect: 'SPA 往返星球争夺战↔计数器 10 轮后 dispose 计数≥10、离开页后调试钩子撤销且无残余 rAF/异常',
+      actual: { ready: ready.ok, baseCount, disposed, delta: disposed - baseCount,
+        raf, rafDeltaAfterLeave: raf.req - rafBefore, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});

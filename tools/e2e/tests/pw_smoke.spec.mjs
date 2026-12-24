@@ -1,0 +1,82 @@
+// H-032-4 / 《83》S6：星球争夺战 e2e 冒烟（对齐 d15/d17 风格）
+// 起站 → 进页 → canvas 可见 → 圈选派兵 → 无 console error；另覆盖皮肤定款与胜负横幅。
+import { test } from '@playwright/test';
+import { check, open, sleep, trackErrors } from './helpers.mjs';
+
+const ready = page => page.waitForFunction(() => !!window.__planetwar && !!window.__planetwar.state(),
+  null, { timeout: 15000 }).then(() => true).catch(() => false);
+
+async function worldToPage(page, wx, wy) {
+  return page.evaluate(([x, y]) => {
+    const r = document.getElementById('pw-canvas').getBoundingClientRect();
+    return { x: r.left + x * r.width / 1600, y: r.top + y * r.height / 1000 };
+  }, [wx, wy]);
+}
+
+test.describe('PW 星球争夺战', () => {
+  test('PW-01 进页与 canvas 可见', async ({ page }) => {
+    const errs = trackErrors(page);
+    await open(page, '/planetwar', 1200);
+    const ok = await ready(page);
+    const m = await page.evaluate(() => {
+      const cv = document.getElementById('pw-canvas');
+      const r = cv?.getBoundingClientRect();
+      const d = cv?.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let nonBg = 0;
+      for (let i = 0; i < d.length; i += 400) if (d[i] !== 11 || d[i + 1] !== 16 || d[i + 2] !== 32) nonBg++;
+      return { w: r ? Math.round(r.width) : 0, h: r ? Math.round(r.height) : 0, nonBg,
+        h1: document.querySelector('h1')?.textContent.trim(),
+        nav: [...document.querySelectorAll('nav a.fluent-nav-link')].some(a => a.textContent.includes('星球争夺战')),
+        hud: [...document.querySelectorAll('[data-pw-hud]')].map(e => e.textContent.trim()),
+        planets: window.__planetwar?.state().planets.length ?? 0 };
+    });
+    check('PW-01', ok && m.w > 0 && m.h > 0 && m.nonBg > 50 && m.planets === 9
+      && m.h1 === '星球争夺战' && m.nav && m.hud.every(v => v !== '—') && errs.length === 0,
+      `canvas=${m.w}×${m.h} 非背景采样=${m.nonBg} 星球=${m.planets} HUD=${m.hud.join('/')} 导航=${m.nav} 错误=${errs.length}`);
+  });
+
+  test('PW-02 圈选派兵冒烟', async ({ page }) => {
+    const errs = trackErrors(page);
+    await open(page, '/planetwar', 1000);
+    const ok = await ready(page);
+    const a = await worldToPage(page, 700, 0), b = await worldToPage(page, 900, 200);
+    await page.mouse.move(a.x, a.y); await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 6 }); await page.mouse.up();
+    const s1 = await page.evaluate(() => window.__planetwar.state());
+    const t = await worldToPage(page, 800, 500);
+    await page.mouse.click(t.x, t.y);
+    const s2 = await page.evaluate(() => window.__planetwar.state());
+    check('PW-02', ok && s1.selected > 0 && s2.selected === 0 && s2.flightCount > 0 && errs.length === 0,
+      `选中=${s1.selected} → 派兵后选中=${s2.selected} 飞行体=${s2.flightCount} 错误=${errs.length}`);
+  });
+
+  test('PW-03 L4 皮肤定款与易主不换肤', async ({ page }) => {
+    const errs = trackErrors(page);
+    await open(page, '/planetwar', 1000);
+    const ok = await ready(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      const l4 = D.feedToL4(1, 'player');
+      const fall = D.planetFall(1, 'red');
+      return { l4, fall, count: D.skinCount };
+    });
+    check('PW-03', ok && r.l4.level === 4 && r.l4.skin >= 0 && r.l4.skin < r.count
+      && r.fall.owner === null && r.fall.skin === r.l4.skin && errs.length === 0,
+      `L4 skin=${r.l4.skin}/${r.count} 转中立后 owner=${r.fall.owner} skin=${r.fall.skin} 错误=${errs.length}`);
+  });
+
+  test('PW-04 胜负横幅与重开局', async ({ page }) => {
+    const errs = trackErrors(page);
+    await open(page, '/planetwar', 1000);
+    const ok = await ready(page);
+    await page.evaluate(() => { window.__planetwar.feedToL4(1, 'player'); window.__planetwar.forceWinner('player'); });
+    await page.locator('.pw-overlay').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+    const banner = await page.locator('.pw-overlay-title').textContent().catch(() => '');
+    await page.locator('.pw-overlay-btn').click();
+    await sleep(400);
+    const after = await page.evaluate(() => window.__planetwar.state());
+    check('PW-04', ok && banner.includes('玩家统一银河') && after.winner === null
+      && after.planets.every(p => p.level === 1 && p.skin === -1) && errs.length === 0,
+      `横幅="${banner}" 重开后 winner=${after.winner} 全L1=${after.planets.every(p => p.level === 1)} 错误=${errs.length}`);
+  });
+});
