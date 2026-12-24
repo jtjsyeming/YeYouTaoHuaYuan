@@ -1,5 +1,6 @@
 // 星球争夺战 · 核心客户端模拟（H-032-2 / H-032-3；D-133 技术定性）
 // 底本：Temp/planet-war-demo.html（用户已验收"可以用"），规则 R1~R14 与《81》《82》《83》一致；R15（H-033，《87》）AI 战略升级。
+// D-137 / R16（《88》，C-145）：攻城改接触驻停（派兵落点为表面接触点，不再环绕重算），全等级星球自转（光照层不随转）。
 // 纯客户端实时模拟：60fps swarm + Canvas 渲染 + Pointer 交互，不新增服务端服务、v1 无持久化。
 // 生命周期对齐 gamekeyboard.js（register/unregister）与 D-46 教训：切页暂停 rAF、dispose 彻底解绑。
 
@@ -22,6 +23,7 @@ const AI_DEFENSE_HOLD    = 6;     // R15-2 受威胁星球最低留守
 const AI_REINFORCE_MIN   = 10;    // R15-2 援军出发星球的守军盈余线
 const AI_UPGRADE_RESERVE = 52;    // R15-3 升级储备线（≥EXP_PER_LVL+2）
 const AI_ATTACK_MARGIN   = 1.4;   // R15-4 进攻玩家所需攻防比
+const ROT_SPEED          = 0.15;  // R16 星球自转角速度（rad/s，约 42s/周，奇偶方向交替）
 
 const COLORS = {
   player:  { main: '#4ade80', glow: 'rgba(74,222,128,.5)',  dark: '#0b331e' },
@@ -45,15 +47,20 @@ function shade(hex, amt){
   const f = v => Math.max(0, Math.min(255, Math.round(v + amt)));
   return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
 }
+// R16-2：受光渐变与晨昏线在恒等变换下绘制，光源朝向不随星球自转（clip 已在设备空间生效，不受 CTM 复位影响）
 function sphereBase(ctx, x, y, r, base){
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   const g = ctx.createRadialGradient(x - r * 0.45, y - r * 0.45, r * 0.1, x, y, r * 1.35);
   g.addColorStop(0, shade(base, 70)); g.addColorStop(0.45, base); g.addColorStop(1, shade(base, -60));
   ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  ctx.restore();
 }
 function terminator(ctx, x, y, r){
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   const sg = ctx.createRadialGradient(x - r * 0.5, y - r * 0.4, r * 0.4, x, y, r * 1.25);
   sg.addColorStop(0, 'rgba(0,0,0,0)'); sg.addColorStop(0.72, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(4,8,20,.62)');
   ctx.fillStyle = sg; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  ctx.restore();
 }
 function rim(ctx, x, y, r){
   ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = 1.5;
@@ -281,6 +288,8 @@ export function init(canvas, hooks = {}) {
       hp: MAX_HP, maxHp: MAX_HP, exp: 0,
       acc: 0, accS: 0, lastHitBy: null, garrison: [],
       skin: -1,                              // R14：-1 = 未定款，首次升到 L4 时随机定款
+      rot: sr(i * 31 + 5)() * Math.PI * 2,   // R16-1：按 id 种子的初始相位（确定性可复现）
+      rotV: (i % 2 ? -1 : 1) * ROT_SPEED,    // R16-1：奇偶方向交替、匀速自转
     }));
     g.orbs = []; g.selected.clear(); g.winner = null; g.elapsed = 0; g.drag = null;
     g.aiT = { red: 2.0 + Math.random(), blue: 3.2 + Math.random() };
@@ -339,11 +348,30 @@ export function init(canvas, hooks = {}) {
     dock(o, p);
   }
 
-  function sendSelected(tx, ty) {
+  // D-137：表面接触点 = 从星心朝 (fromX,fromY) 方向、距离 p.r + o.r + 1 的点（能量体不进入星体）
+  function contactPoint(p, fromX, fromY, o) {
+    const dx = fromX - p.x, dy = fromY - p.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const R = p.r + o.r + 1;
+    return { x: p.x + dx / d * R, y: p.y + dy / d * R };
+  }
+  // D-137：一次性把攻城体钳到接触距离 [p.r+o.r, p.r+o.r+6]，沿当前方向落位（非跨星体传送）
+  function clampToContact(o, p) {
+    const dx = o.x - p.x, dy = o.y - p.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const d0 = Math.max(p.r + o.r, Math.min(p.r + o.r + 6, d));
+    o.x = p.x + dx / d * d0;
+    o.y = p.y + dy / d * d0;
+  }
+
+  function sendSelected(tx, ty, targetPlanet) {
     for (const o of g.selected) {
       if (o.hp <= 0) continue;
       if (o.mode === 'garrison' && o.planet) o.planet.garrison = o.planet.garrison.filter(x => x !== o);
-      o.mode = 'flight'; o.planet = null; o.tx = tx; o.ty = ty;
+      const cp = (targetPlanet && targetPlanet.owner !== o.faction)
+        ? contactPoint(targetPlanet, o.x, o.y, o) : null;
+      o.mode = 'flight'; o.planet = null;
+      o.tx = cp ? cp.x : tx; o.ty = cp ? cp.y : ty;
     }
     g.selected.clear();
   }
@@ -356,7 +384,7 @@ export function init(canvas, hooks = {}) {
     }
     if (best && bd < 14) {
       if (best.owner === o.faction) { donateOrDock(o, best); return; }
-      o.mode = 'attack'; o.planet = best; o.angle = Math.atan2(o.y - best.y, o.x - best.x);
+      o.mode = 'attack'; o.planet = best; clampToContact(o, best);
       return;
     }
     o.mode = 'idle';
@@ -370,7 +398,7 @@ export function init(canvas, hooks = {}) {
     const list = p.garrison; p.garrison = [];
     for (const o of list) {
       if (p.owner && o.faction === p.owner) dock(o, p);
-      else { o.mode = 'attack'; o.planet = p; o.angle = Math.atan2(o.y - p.y, o.x - p.x); }
+      else { o.mode = 'attack'; o.planet = p; clampToContact(o, p); }
     }
   }
 
@@ -478,14 +506,18 @@ export function init(canvas, hooks = {}) {
         p.garrison.length - AI_DEFENSE_HOLD);
       const send = p.garrison.slice(0, n);
       p.garrison = p.garrison.slice(n);
-      for (const o of send) launchOrb(o, q.x, q.y);
+      for (const o of send) {
+        const cp = contactPoint(q, o.x, o.y, o);   // D-137：AI 出兵同样直指表面接触点
+        launchOrb(o, cp.x, cp.y);
+      }
     }
   }
 
   function update(dt) {
     g.elapsed += dt;
-    // ① R2 星球生产
+    // ① R16 星球自转（中立星球也转）+ R2 星球生产
     for (const p of g.planets) {
+      p.rot += p.rotV * dt;
       if (!p.owner) continue;
       if (p.level >= 4) { p.accS += dt; while (p.accS >= 1) { p.accS -= 1; spawnOrb(p, true); } }
       else { p.acc += p.level * dt; while (p.acc >= 1) { p.acc -= 1; spawnOrb(p, false); } }
@@ -505,10 +537,7 @@ export function init(canvas, hooks = {}) {
       } else if (o.mode === 'attack') {
         const p = o.planet;
         if (p.owner === o.faction) { dock(o, p); continue; }
-        const orbitR2 = p.r + 8;
-        o.angle += (o.speed / orbitR2) * dt;
-        o.x = p.x + Math.cos(o.angle) * orbitR2;
-        o.y = p.y + Math.sin(o.angle) * orbitR2;
+        // D-137 接触驻停：不再每帧重算环绕坐标，位置固定在首次接触点（原地滴血）
         // R5（D-134 细化）：离散滴血 —— 累加帧时长，攒满 1s 扣整 1 滴，保持血量恒为整数
         p.lastHitBy = o.faction;                               // 归属判据每帧保留（取最后攻击方）
         o.drainAcc += dt;
@@ -580,9 +609,12 @@ export function init(canvas, hooks = {}) {
     ctx.restore();
     ctx.save();
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
+    // 受光渐变（不随转，R16-2）
     const grad = ctx.createRadialGradient(x - r * 0.45, y - r * 0.45, r * 0.1, x, y, r * 1.35);
     grad.addColorStop(0, shade(c.dark, 70)); grad.addColorStop(0.45, c.dark); grad.addColorStop(1, shade(c.dark, -60));
     ctx.fillStyle = grad; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    // 云带/斑点纹理层（随 p.rot 自转，R16-1）
+    ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot); ctx.translate(-x, -y);
     const seed = p.id * 7 + 3;
     for (let i = 0; i < 6; i++) {
       const t = ((seed * (i + 2)) % 10) / 10;
@@ -591,17 +623,50 @@ export function init(canvas, hooks = {}) {
       ctx.fillStyle = (i % 2 ? 'rgba(255,255,255,' : 'rgba(0,0,0,') + (0.10 + ((seed * (i + 1)) % 6) / 60) + ')';
       ctx.beginPath(); ctx.ellipse(x, by, r * 1.05, bh, 0, 0, Math.PI * 2); ctx.fill();
     }
+    ctx.restore();
+    // 晨昏线（变换外，不随转）
     terminator(ctx, x, y, r);
     ctx.restore();
     rim(ctx, x, y, r);
   }
 
   // R14 皮肤渲染：皮肤自带 glow/bl 替代阵营色辉光；种子 sr(p.id*13+7) 保证同星每帧稳定
+  // R16-1/R16-2：withClip 内绕星心旋转绘制纹理，皮肤函数零改动；受光与晨昏线在恒等变换下固定朝向
   function drawSkinnedPlanet(p) {
     const { x, y, r } = p, s = SKINS[p.skin];
     if (!s) { drawRealisticPlanet(p, COLORS[p.owner || 'neutral']); return; }
     glow(ctx, x, y, r, s.glow, s.bl);
-    withClip(ctx, x, y, r, () => s.draw(ctx, x, y, r, sr(p.id * 13 + 7)));
+    withClip(ctx, x, y, r, () => {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot); ctx.translate(-x, -y);
+      s.draw(ctx, x, y, r, sr(p.id * 13 + 7));
+      ctx.restore();
+    });
+  }
+
+  // R16-3：L1~L3 轻量旋转地貌（按 id 种子的 2~3 道色带 / 3~5 个暗斑，阵营 dark 色系 ±10% 亮度）
+  function drawSmallPlanetSurface(p, c) {
+    const { x, y, r } = p, R = sr(p.id * 17 + 3);
+    const bands = 2 + (R() > 0.5 ? 1 : 0), spots = 3 + ((R() * 3) | 0);
+    withClip(ctx, x, y, r, () => {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot); ctx.translate(-x, -y);
+      ctx.fillStyle = c.dark; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      ctx.globalAlpha = 0.75;
+      for (let i = 0; i < bands; i++) {
+        const by = y - r + (0.18 + R() * 0.64) * r * 2;
+        const bh = r * (0.10 + R() * 0.12);
+        ctx.fillStyle = shade(c.dark, i % 2 ? 24 : -24);
+        ctx.beginPath(); ctx.ellipse(x, by, r * 1.15, bh, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = shade(c.dark, -28);
+      for (let i = 0; i < spots; i++) {
+        const a = R() * Math.PI * 2, rad = R() * r * 0.62;
+        ctx.beginPath(); ctx.arc(x + Math.cos(a) * rad, y + Math.sin(a) * rad,
+          r * (0.08 + R() * 0.09), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      terminator(ctx, x, y, r);                    // 光照层固定（R16-2）
+    });
   }
 
   function updateHud() {
@@ -638,6 +703,7 @@ export function init(canvas, hooks = {}) {
         ctx.fillStyle = c.dark;
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
+        drawSmallPlanetSurface(p, c);              // R16-3：旋转地貌替换纯色填充，保留辉光与内环
         for (let i = 1; i < p.level; i++) {
           ctx.strokeStyle = 'rgba(255,255,255,' + (0.28 - i * 0.07) + ')'; ctx.lineWidth = 1.5;
           ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 - i * 0.22), 0, Math.PI * 2); ctx.stroke();
@@ -721,7 +787,7 @@ export function init(canvas, hooks = {}) {
     if (dtMs < 300 && moved < 10) {
       if (g.selected.size) {
         const p = planetAt(w.x, w.y);
-        sendSelected(p ? p.x : w.x, p ? p.y : w.y);
+        sendSelected(p ? p.x : w.x, p ? p.y : w.y, p);
       } else g.selected.clear();
     } else {
       const c = selCircle(g.drag.a, g.drag.b);
@@ -758,7 +824,7 @@ export function init(canvas, hooks = {}) {
       winner: g.winner, elapsed: g.elapsed, orbCount: g.orbs.length, selected: g.selected.size,
       flightCount: g.orbs.filter(o => o.mode === 'flight').length,
       planets: g.planets.map(p => ({ id: p.id, level: p.level, skin: p.skin, owner: p.owner,
-        hp: p.hp, maxHp: p.maxHp, r: p.r, garrison: p.garrison.length })),
+        hp: p.hp, maxHp: p.maxHp, r: p.r, garrison: p.garrison.length, rot: p.rot, rotV: p.rotV })),
     }),
     // 把指定星球喂满到 L4（走真实 donateOrDock 升级路径，触发 R14 定款）
     feedToL4: (index, owner) => {
@@ -811,9 +877,39 @@ export function init(canvas, hooks = {}) {
       draw();
       return debug.attackProbe();
     },
+    // D-137 / FT-115（PW-11）：确定性派兵场景（真实 sendSelected → contactPoint → flight → resolveArrival → attack）
+    flightSetup: (index, specs = [{ faction: 'red', strong: true }], owner, startDist = 50) => {
+      const p = g.planets[index];
+      if (!p) return null;
+      g.orbs = []; g.selected.clear(); g.winner = null; g.lastDead = [];
+      for (const q of g.planets) {
+        q.owner = null; q.garrison = []; q.lastHitBy = null; q.hp = q.maxHp;
+        q.acc = -1000; q.accS = -1000;
+      }
+      g.aiT = { red: 999, blue: 999 };
+      p.owner = owner === undefined ? (specs[0]?.faction || 'red') : owner;
+      for (let k = 0; k < specs.length; k++) {
+        const s = specs[k], strong = s.strong !== false;
+        const angle = s.angle !== undefined ? s.angle : k * 0.7;
+        const o = {
+          id: g.uid++, faction: s.faction || 'red', hp: strong ? STRONG_HP : 1, strong,
+          r: strong ? ORB_R.strong : ORB_R.normal,
+          speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
+          mode: 'flight', planet: null, ring: 0, angle, icd: 0, tx: 0, ty: 0, drainAcc: 0,
+          x: p.x + Math.cos(angle) * (s.startDist ?? startDist + k * 4),
+          y: p.y + Math.sin(angle) * (s.startDist ?? startDist + k * 4),
+        };
+        g.orbs.push(o); g.selected.add(o);
+      }
+      sendSelected(p.x, p.y, p);
+      draw();
+      return debug.attackProbe();
+    },
     attackProbe: () => ({
-      planets: g.planets.map(p => ({ hp: p.hp, owner: p.owner, lastHitBy: p.lastHitBy })),
-      orbs: g.orbs.map(o => ({ id: o.id, faction: o.faction, hp: o.hp, strong: o.strong,
+      planets: g.planets.map(p => ({ hp: p.hp, owner: p.owner, lastHitBy: p.lastHitBy,
+        x: p.x, y: p.y, r: p.r, rot: p.rot, rotV: p.rotV })),
+      orbs: g.orbs.map(o => ({ id: o.id, faction: o.faction, hp: o.hp, strong: o.strong, r: o.r,
+        x: o.x, y: o.y, planetId: o.planet?.id ?? null,
         mode: o.mode, drainAcc: o.drainAcc })),
       lastDead: g.lastDead.slice(),
     }),

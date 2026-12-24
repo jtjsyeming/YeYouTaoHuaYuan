@@ -363,12 +363,14 @@ ft('FT-114', 'planetwar', 'PW-10 主动进攻玩家与攻防比闸（R15-4/5，H
       const mutual = D.aiTargets('red', 0);
       return { strong, targetsStrong, weak, targetsWeak, mutual };
     });
+    // D-137：AI 出兵目标已由星球圆心改为表面接触点（距离星心 ≤ r+o.r+1 ≤ 30）
+    const nearP3 = f => Math.hypot(f.tx - 200, f.ty - 500) <= 30;
     const attackPlayer = r.targetsStrong[0]?.owner === 'player'
-      && r.strong.flights.some(f => f.faction === 'red' && f.tx === 200 && f.ty === 500);
+      && r.strong.flights.some(f => f.faction === 'red' && nearP3(f));
     const marginHold = !r.targetsWeak.some(t => t.owner === 'player')
       && r.targetsWeak[0]?.owner === null
       && r.weak.flights.length > 0
-      && !r.weak.flights.some(f => f.faction === 'red' && f.tx === 200 && f.ty === 500);
+      && !r.weak.flights.some(f => f.faction === 'red' && nearP3(f));
     const mutualOk = r.mutual.some(t => t.owner === 'blue');
     return {
       pass: ready.ok && attackPlayer && marginHold && mutualOk && errs.length === 0,
@@ -377,6 +379,106 @@ ft('FT-114', 'planetwar', 'PW-10 主动进攻玩家与攻防比闸（R15-4/5，H
         targetsStrong: r.targetsStrong.slice(0, 3), strongFlights: r.strong.flights.length,
         targetsWeak: r.targetsWeak.slice(0, 3), weakFlights: r.weak.flights.length,
         mutual: r.mutual.slice(0, 3), errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-115', 'planetwar', 'PW-11 攻城接触驻停：全程不进星体、落点驻停≤2px、整数滴血（D-137/R5）', async (browser, ctx) => {
+  const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
+  const staticOk = src.includes('function contactPoint') && src.includes('function clampToContact')
+    && src.includes('sendSelected(p ? p.x : w.x, p ? p.y : w.y, p)');
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      const DT = 0.05, STEPS_PER_SEC = 20;
+      const init = D.flightSetup(4, [{ faction: 'red', strong: true }], 'blue', 50);
+      const orbId = init.orbs[0].id;
+      let probe = init, minGap = Infinity, maxJump = 0;
+      let prev = { x: init.orbs[0].x, y: init.orbs[0].y };
+      const track = () => {
+        const o = probe.orbs.find(x => x.id === orbId);
+        if (!o) return null;
+        const p = probe.planets[4];
+        minGap = Math.min(minGap, Math.hypot(o.x - p.x, o.y - p.y) - (p.r + o.r));
+        maxJump = Math.max(maxJump, Math.hypot(o.x - prev.x, o.y - prev.y));
+        prev = { x: o.x, y: o.y };
+        return o;
+      };
+      for (let k = 0; k < 200; k++) {
+        probe = D.step(DT);
+        const o = track();
+        if (!o || o.mode === 'attack') break;
+      }
+      const arrival = probe.orbs.find(o => o.id === orbId);
+      const arrivalDist = arrival ? Math.hypot(arrival.x - 800, arrival.y - 500) : null;
+      const hpSeries = [], planetSeries = [];
+      let drift = 0;
+      for (let s = 1; s <= 5; s++) {
+        for (let k = 0; k < STEPS_PER_SEC; k++) {
+          probe = D.step(DT);
+          const o = track();
+          if (o && arrival) drift = Math.max(drift, Math.hypot(o.x - arrival.x, o.y - arrival.y));
+        }
+        const orb = probe.orbs.find(o => o.id === orbId);
+        const dead = probe.lastDead.find(o => o.id === orbId);
+        hpSeries.push(orb ? orb.hp : (dead ? dead.hp : null));
+        planetSeries.push(probe.planets[4].hp);
+      }
+      return { arrivalMode: arrival?.mode, arrivalDist, contactR: 22 + 7 + 1,
+        minGap, maxJump, drift, hpSeries, planetSeries,
+        lastHitBy: probe.planets[4].lastHitBy };
+    });
+    const gapOk = r.minGap >= -1;
+    const jumpOk = r.maxJump <= 2 && r.drift <= 2;
+    const contactOk = r.arrivalMode === 'attack' && r.arrivalDist >= 29 && r.arrivalDist <= 35;
+    const hpOk = JSON.stringify(r.hpSeries) === JSON.stringify([4, 3, 2, 1, 0])
+      && JSON.stringify(r.planetSeries) === JSON.stringify([49, 48, 47, 46, 45]);
+    return {
+      pass: staticOk && ready.ok && gapOk && jumpOk && contactOk && hpOk
+        && r.lastHitBy === 'red' && errs.length === 0,
+      expect: '派兵直指接触点；飞行与攻城全程距星心 ≥ p.r+o.r-1、单帧跳变与落点漂移 ≤2px；D-134 整数序列 4,3,2,1,0，星球每秒 -1，lastHitBy=red',
+      actual: { ready: ready.ok, staticOk, gapOk, jumpOk, contactOk, hpOk, ...r, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-116', 'planetwar', 'PW-12 星球自转：rot 单调/方向一致、帧序列确定性、L1~L3 地貌绘制（R16）', async (browser, ctx) => {
+  const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
+  const staticOk = src.includes('ROT_SPEED') && src.includes('drawSmallPlanetSurface')
+    && src.includes('p.rot += p.rotV * dt');
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      D.restart();
+      const t0 = D.state().planets.map(p => ({ rot: p.rot, rotV: p.rotV }));
+      const seq1 = [t0.map(p => p.rot)];
+      for (let i = 0; i < 10; i++) seq1.push(D.step(0.1).planets.map(p => p.rot));
+      const dirOk = t0.every((p, idx) => {
+        const delta = seq1[10][idx] - seq1[0][idx];
+        return Math.sign(delta) === Math.sign(p.rotV)
+          && Math.abs(Math.abs(delta) - Math.abs(p.rotV) * 1.0) < 1e-6;
+      });
+      D.restart();
+      const seq2 = [D.state().planets.map(p => p.rot)];
+      for (let i = 0; i < 10; i++) seq2.push(D.step(0.1).planets.map(p => p.rot));
+      const deterministic = JSON.stringify(seq1) === JSON.stringify(seq2);
+      const proto = CanvasRenderingContext2D.prototype, orig = proto.rotate;
+      let rotateCalls = 0;
+      proto.rotate = function (...a) { rotateCalls++; return orig.apply(this, a); };
+      try { D.step(0.016); } finally { proto.rotate = orig; }
+      return { t0, dirOk, deterministic, rotateCalls, planetCount: t0.length };
+    });
+    return {
+      pass: staticOk && ready.ok && r.dirOk && r.deterministic
+        && r.rotateCalls >= r.planetCount && errs.length === 0,
+      expect: '源码含 ROT_SPEED/drawSmallPlanetSurface；p.rot 随 tick 按 rotV 方向匀速变化，奇偶方向相反；两次同帧序列 rot 逐帧相等；L1~L3 地貌绘制调用 rotate ≥ 星球数',
+      actual: { ready: ready.ok, staticOk, ...r, errors: errs.slice(0, 4) },
     };
   } finally { await bc.close(); }
 });

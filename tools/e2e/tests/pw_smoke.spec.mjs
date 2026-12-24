@@ -79,4 +79,16 @@ test.describe('PW 星球争夺战', () => {
       && after.planets.every(p => p.level === 1 && p.skin === -1) && errs.length === 0,
       `横幅="${banner}" 重开后 winner=${after.winner} 全L1=${after.planets.every(p => p.level === 1)} 错误=${errs.length}`);
   });
+
+  test('PW-05 星球自转在真实页面生效（R16）', async ({ page }) => {
+    const errs = trackErrors(page);
+    await open(page, '/planetwar', 1000);
+    const ok = await ready(page);
+    const first = await page.evaluate(() => window.__planetwar.state().planets.map(p => p.rot));
+    await sleep(350);
+    const second = await page.evaluate(() => window.__planetwar.state().planets.map(p => p.rot));
+    const moved = first.length === 9 && first.every((v, i) => v !== second[i]);
+    check('PW-05', ok && moved && errs.length === 0,
+      `rot 采样变化=${moved} 首帧=${first[0]?.toFixed(4)} 次帧=${second[0]?.toFixed(4)} 错误=${errs.length}`);
+  });
 });
