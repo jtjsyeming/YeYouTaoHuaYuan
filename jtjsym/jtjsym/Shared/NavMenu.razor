@@ -40,6 +40,12 @@
             <FluentNavLink Href="minesweeper"
                            Icon="@(new Icons.Regular.Size20.Flag())">扫雷</FluentNavLink>
         </div>
+        <div class="nav-item px-3">
+            @* H-032-1 / C-139：星球争夺战并入站内（D-133 路径 A，位置在 2048/俄罗斯方块之后）；
+               FluentUI 3.8.0 无 Planet 图标，取语义最近的 Earth（《83》S3 适配） *@
+            <FluentNavLink Href="planetwar"
+                           Icon="@(new Icons.Regular.Size20.Earth())">星球争夺战</FluentNavLink>
+        </div>
     </nav>
 </div>
 

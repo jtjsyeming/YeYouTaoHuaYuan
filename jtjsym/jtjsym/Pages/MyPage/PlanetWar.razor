@@ -1,0 +1,267 @@
+@page "/planetwar"
+@using Microsoft.FluentUI.AspNetCore.Components
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@* H-032-1 / D-133：纯客户端实时模拟，薄 Blazor 页 + wwwroot/js/planetwar.js ES module。
+   P-020 预渲染骨架化：服务端预渲染帧只渲染暗底占位（不做假棋盘/假数字），
+   OnAfterRenderAsync(firstRender) 里才 import 并 init；isReady 解锁提示文案。 *@
+<PageTitle>星球争夺战</PageTitle>
+
+<div class="pw-shell">
+    <h1 class="pw-title">星球争夺战</h1>
+
+    <div class="pw-hud" aria-label="战况">
+        <span class="pw-chip pw-chip--p">玩家 <b data-pw-hud="player">—</b></span>
+        <span class="pw-chip pw-chip--r">红色敌方 <b data-pw-hud="red">—</b></span>
+        <span class="pw-chip pw-chip--b">蓝色敌方 <b data-pw-hud="blue">—</b></span>
+        <span class="pw-chip">回合时长 <b data-pw-hud="time">—</b></span>
+    </div>
+
+    <div class="pw-stage">
+        <canvas id="pw-canvas" @ref="canvas" class="pw-canvas" width="1600" height="1000" aria-label="星球争夺战棋盘"></canvas>
+        <button type="button" class="pw-restart" @onclick="OnRestart" disabled="@(!isReady)">重开一局</button>
+        @if (winner is not null)
+        {
+            <div class="pw-overlay" role="dialog" aria-label="胜负结算">
+                <div class="pw-overlay-box">
+                    <div class="pw-overlay-title" style="color: @WinnerColor">@WinnerText</div>
+                    <button type="button" class="pw-overlay-btn" @onclick="OnRestart">再来一局</button>
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (isReady)
+    {
+        <p class="pw-tip">
+            <b>拖拽/滑动两点</b>拉出矩形 → 以其<b>外接圆</b>选中绿色能量体 → <b>点击目标星球</b>派出 ｜
+            攻城：有主星球打空 → 中立；中立打空 → 归最后攻击方 ｜
+            <b>回血/升级</b>：能量体抵达受损己方星球 → 体 -1血、星球 +1血；抵达<b>满血</b>己方星球 → 体 -1血、经验 +1，攒满 50 升一级（星球变大、血上限 +50 并回满，L4 产强力体） ｜
+            <b>L4 星球随机获得专属星球皮肤（易主不换肤）</b>
+        </p>
+    }
+    else
+    {
+        <p class="pw-tip pw-tip--loading">正在载入星球争夺战…</p>
+    }
+</div>
+
+<style>
+    /* 类名统一 pw- 前缀：组件 style 块是全局的（《34》§4.3），不写 :root / 裸标签规则，避免样式外溢 */
+    .pw-shell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px 16px;
+    }
+
+    .pw-title { margin: 4px 0 0; font-size: 1.4rem; }
+
+    .pw-hud {
+        display: flex;
+        gap: 10px;
+        font-size: 13px;
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+
+    .pw-chip {
+        padding: 3px 10px;
+        border-radius: 12px;
+        border: 1px solid #2a3550;
+        background: #0e1526;
+        color: #e2e8f0;
+    }
+
+    .pw-chip b { font-weight: 600; }
+    .pw-chip--p b { color: #4ade80; }
+    .pw-chip--r b { color: #f87171; }
+    .pw-chip--b b { color: #60a5fa; }
+
+    .pw-stage {
+        position: relative;
+        width: 100%;
+        max-width: 1200px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .pw-canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1600 / 1000;
+        background: #0b1020;
+        border: 1px solid #1c2742;
+        border-radius: 8px;
+        touch-action: none;
+        cursor: crosshair;
+    }
+
+    .pw-restart {
+        position: absolute;
+        top: 8px;
+        right: 10px;
+        z-index: 4;
+        padding: 3px 12px;
+        font-size: 12px;
+        border-radius: 6px;
+        border: 1px solid #2a3550;
+        background: #0e1526;
+        color: #cbd5e1;
+        cursor: pointer;
+    }
+
+    .pw-restart:hover:not(:disabled) { background: #1d2f57; }
+    .pw-restart:disabled { opacity: .5; cursor: default; }
+
+    .pw-overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(5, 8, 16, .78);
+        border-radius: 8px;
+    }
+
+    .pw-overlay-box { text-align: center; }
+
+    .pw-overlay-title {
+        font-size: 30px;
+        font-weight: 700;
+        margin-bottom: 18px;
+        letter-spacing: 2px;
+    }
+
+    .pw-overlay-btn {
+        padding: 10px 34px;
+        font-size: 16px;
+        border-radius: 8px;
+        border: 1px solid #3b82f6;
+        background: #16233f;
+        color: #e2e8f0;
+        cursor: pointer;
+    }
+
+    .pw-overlay-btn:hover { background: #1d2f57; }
+
+    .pw-tip {
+        max-width: 1200px;
+        margin: 0;
+        padding: 6px 10px;
+        font-size: 12px;
+        color: #7c8aa5;
+        text-align: center;
+        line-height: 1.7;
+    }
+
+    .pw-tip b { color: #a8b6cf; }
+    .pw-tip--loading { color: #64748b; }
+
+    @@media (max-width: 520px) {
+        .pw-hud { gap: 6px; font-size: 11px; }
+        .pw-chip { padding: 2px 7px; }
+        .pw-tip { font-size: 11px; }
+        .pw-overlay-title { font-size: 22px; }
+    }
+</style>
+
+@code {
+    private const string ModulePath = "./js/planetwar.js";
+    private IJSObjectReference? module;
+    private DotNetObjectReference<PlanetWar>? selfRef;
+    private ElementReference canvas;
+    private bool isReady;
+    private bool disposed;
+    private string? winner;
+
+    private string WinnerText => winner switch
+    {
+        "player" => "🏆 玩家统一银河！",
+        "red"    => "💀 红色阵营统一银河",
+        "blue"   => "💀 蓝色阵营统一银河",
+        _        => "",
+    };
+
+    private string WinnerColor => winner switch
+    {
+        "player" => "#4ade80",
+        "red"    => "#f87171",
+        "blue"   => "#60a5fa",
+        _        => "#e2e8f0",
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // 仅交互实例会走到 firstRender=true，规避 ServerPrerendered 的预渲染实例
+        if (!firstRender || module is not null) return;
+
+        selfRef = DotNetObjectReference.Create(this);
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            // H-032-1 / Game_2048 竞态复检：import 期间组件可能已销毁，此时 DisposeAsync 看到 module 还是 null
+            if (disposed)
+            {
+                try { await module.DisposeAsync(); }
+                catch (JSDisconnectedException) { /* H-028/C-134 A 类预期静默：断线 */ }
+                catch (ObjectDisposedException) { /* H-028/C-134 A 类预期静默：电路已释放 */ }
+                catch (JSException) { /* H-028/C-134 A 类预期静默：JS 侧不可用 */ }
+                module = null;
+                return;
+            }
+            // C# 关键字 ref 不能作匿名成员名，故传 dotNetRef；JS 侧 hooks.dotNetRef 调 OnWinner
+            await module.InvokeVoidAsync("init", canvas, new { dotNetRef = selfRef });
+            if (disposed) return;
+            isReady = true;
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException) { /* H-028/C-134 A 类预期静默：断线/关页 */ }
+        catch (ObjectDisposedException) { /* H-028/C-134 A 类预期静默：电路已释放 */ }
+        catch (JSException) { /* H-028/C-134 A 类预期静默：JS 模块不可用；保留暗底占位 */ }
+    }
+
+    /// <summary>JS 侧胜负回调（hooks.ref.invokeMethodAsync('OnWinner', faction)）。</summary>
+    [JSInvokable]
+    public Task OnWinner(string faction) => InvokeAsync(() =>
+    {
+        if (disposed) return;
+        winner = faction;
+        StateHasChanged();
+    });
+
+    private async Task OnRestart()
+    {
+        if (!isReady || module is null) return;
+        winner = null;
+        try { await module.InvokeVoidAsync("restart", canvas); }
+        catch (JSDisconnectedException) { /* H-028/C-134 A 类预期静默 */ }
+        catch (ObjectDisposedException) { /* H-028/C-134 A 类预期静默 */ }
+        catch (JSException) { /* H-028/C-134 A 类预期静默 */ }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;   // 先置位：import / interop 回来的分支都不再渲染
+        if (module is not null)
+        {
+            try { await module.InvokeVoidAsync("dispose", canvas); }
+            catch (JSDisconnectedException) { /* H-028/C-134 A 类预期静默 */ }
+            catch (ObjectDisposedException) { /* H-028/C-134 A 类预期静默 */ }
+            catch (JSException) { /* H-028/C-134 A 类预期静默 */ }
+
+            try { await module.DisposeAsync(); }
+            catch (JSDisconnectedException) { /* H-028/C-134 A 类预期静默 */ }
+            catch (ObjectDisposedException) { /* H-028/C-134 A 类预期静默 */ }
+            catch (JSException) { /* H-028/C-134 A 类预期静默 */ }
+            module = null;
+        }
+        selfRef?.Dispose();
+        selfRef = null;
+    }
+}
