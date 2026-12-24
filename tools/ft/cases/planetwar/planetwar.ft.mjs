@@ -241,3 +241,142 @@ ft('FT-111', 'planetwar', 'PW-07 整数滴血判据：特级体攻城离散 tick
     };
   } finally { await bc.close(); }
 });
+
+ft('FT-112', 'planetwar', 'PW-08 威胁感知与防御回援（R15-1/2，H-033）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      D.aiScenario({
+        planets: [
+          { id: 0, owner: 'red', garrison: 12 },        // 受威胁星球
+          { id: 3, owner: 'red', garrison: 30 },        // 友邻盈余星球
+          { id: 4, owner: 'player', garrison: 6 },
+        ],
+        orbs: [
+          { faction: 'player', mode: 'flight', tx: 200, ty: 100 },
+          { faction: 'player', mode: 'flight', tx: 200, ty: 100 },
+          { faction: 'player', mode: 'attack', planetId: 0 },
+        ],
+      });
+      const t1 = D.aiStepNow('red');
+      // 威胁解除后恢复出兵：L4 星避免自喂分支，储备线以上直接走 L3 进攻
+      D.aiScenario({
+        planets: [
+          { id: 0, owner: 'red', level: 4, garrison: 60 },
+          { id: 4, owner: 'player', garrison: 5 },
+        ],
+        aiT: { red: 0.001 },
+      });
+      D.step(0.016);
+      const t2 = D.aiProbe();
+      return { t1, t2 };
+    });
+    const threatOk = r.t1.threat.some(([id, n]) => id === 0 && n === 3);
+    const reinforceOk = r.t1.flights.filter(f => f.faction === 'red' && f.tx === 200 && f.ty === 100).length >= 3
+      && r.t1.planets[0].garrison === 12
+      && !r.t1.flights.some(f => f.faction === 'red' && f.tx === 800 && f.ty === 500);
+    const timerOk = r.t1.threatened && r.t1.aiT.red === 0.5;
+    const recoverOk = r.t2.aiT.red >= 2.2 && r.t2.aiT.red <= 3.8
+      && r.t2.flights.some(f => f.faction === 'red' && !(f.tx === 200 && f.ty === 100));
+    return {
+      pass: ready.ok && threatOk && reinforceOk && timerOk && recoverOk && errs.length === 0,
+      expect: '飞行/攻城敌体被感知；受威胁星冻结出兵、友邻派 flight 援军至其坐标、计时缩至 0.5s；威胁解除后恢复 2.2~3.8s 并出兵',
+      actual: { ready: ready.ok, threatOk, reinforceOk, timerOk, recoverOk,
+        threat: r.t1.threat, aiT1: r.t1.aiT, flights1: r.t1.flights,
+        aiT2: r.t2.aiT, flights2: r.t2.flights, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-113', 'planetwar', 'PW-09 定量储备升级与修血队（R15-3，H-033）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      // ① 升级：守军达储备线 52 → 一次性喂足 50-exp 经验并真实升级
+      D.aiScenario({ planets: [{ id: 0, owner: 'red', garrison: 52 }] });
+      const up0 = D.aiStepNow('red');
+      const upFlights = up0.flights.filter(f => f.faction === 'red' && f.tx === 200 && f.ty === 100).length;
+      D.step(0.05, 120);                                 // 6s 让自喂体抵达结算
+      const upgraded = D.aiProbe().planets[0];
+      // ② 修血：受损 AI 星球 + 富余友邻 → 派修血队抵达按 R12 回血
+      D.aiScenario({
+        planets: [
+          { id: 0, owner: 'red', hp: 20, garrison: 5 },
+          { id: 3, owner: 'red', garrison: 30 },
+        ],
+      });
+      const rep0 = D.aiStepNow('red');
+      const repFlights = rep0.flights.filter(f => f.faction === 'red' && f.tx === 200 && f.ty === 100).length;
+      D.step(0.05, 800);                                 // 40s：8 个普通体走 400px（速度 12）
+      const rep1 = D.aiProbe();
+      return { upFlights, upgraded, repFlights, hpBefore: 20, hpAfter: rep1.planets[0].hp,
+        donorAfter: rep1.planets[3].garrison };
+    });
+    const upgradeOk = r.upFlights >= 45 && r.upgraded.level >= 2 && r.upgraded.maxHp >= 100 && r.upgraded.exp < 50;
+    const repairOk = r.repFlights >= 4 && r.hpAfter > r.hpBefore && r.hpAfter <= 50;
+    return {
+      pass: ready.ok && upgradeOk && repairOk && errs.length === 0,
+      expect: '守军达储备线后一次性喂足 50-exp 并升级（maxHp≥100）；受损星由友邻派修血队抵达回血（hp 20→>20，≤50）',
+      actual: { ready: ready.ok, upgradeOk, repairOk, ...r, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-114', 'planetwar', 'PW-10 主动进攻玩家与攻防比闸（R15-4/5，H-033）', async (browser, ctx) => {
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      // ① 攻防比 ≥1.4：玩家星球近且守军薄弱 → AI 主动进攻
+      D.aiScenario({
+        planets: [
+          { id: 0, owner: 'red', level: 4, garrison: 60 },
+          { id: 3, owner: 'player', garrison: 5 },
+        ],
+      });
+      const strong = D.aiStepNow('red');
+      const targetsStrong = D.aiTargets('red', 0);
+      // ② 攻防比 <1.4：玩家重兵防守 → 排除玩家，转向中立扩张
+      D.aiScenario({
+        planets: [
+          { id: 0, owner: 'red', level: 4, garrison: 52 },
+          { id: 3, owner: 'player', garrison: 60 },
+        ],
+      });
+      const weak = D.aiStepNow('red');
+      const targetsWeak = D.aiTargets('red', 0);
+      // ③ 红蓝互殴不回退：敌方有主星球仍在候选集（无 -55 恒定罚分）
+      D.aiScenario({
+        planets: [
+          { id: 0, owner: 'red', level: 4, garrison: 60 },
+          { id: 1, owner: 'blue', level: 4, garrison: 12 },
+        ],
+      });
+      const mutual = D.aiTargets('red', 0);
+      return { strong, targetsStrong, weak, targetsWeak, mutual };
+    });
+    const attackPlayer = r.targetsStrong[0]?.owner === 'player'
+      && r.strong.flights.some(f => f.faction === 'red' && f.tx === 200 && f.ty === 500);
+    const marginHold = !r.targetsWeak.some(t => t.owner === 'player')
+      && r.targetsWeak[0]?.owner === null
+      && r.weak.flights.length > 0
+      && !r.weak.flights.some(f => f.faction === 'red' && f.tx === 200 && f.ty === 500);
+    const mutualOk = r.mutual.some(t => t.owner === 'blue');
+    return {
+      pass: ready.ok && attackPlayer && marginHold && mutualOk && errs.length === 0,
+      expect: '攻防比≥1.4 时 AI 主动选中并派兵打玩家；<1.4 时排除玩家目标转中立扩张；红蓝有主星球仍在候选集（互殴不回退）',
+      actual: { ready: ready.ok, attackPlayer, marginHold, mutualOk,
+        targetsStrong: r.targetsStrong.slice(0, 3), strongFlights: r.strong.flights.length,
+        targetsWeak: r.targetsWeak.slice(0, 3), weakFlights: r.weak.flights.length,
+        mutual: r.mutual.slice(0, 3), errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});

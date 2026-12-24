@@ -1,5 +1,5 @@
 // 星球争夺战 · 核心客户端模拟（H-032-2 / H-032-3；D-133 技术定性）
-// 底本：Temp/planet-war-demo.html（用户已验收"可以用"），规则 R1~R14 与《81》《82》《83》一致。
+// 底本：Temp/planet-war-demo.html（用户已验收"可以用"），规则 R1~R14 与《81》《82》《83》一致；R15（H-033，《87》）AI 战略升级。
 // 纯客户端实时模拟：60fps swarm + Canvas 渲染 + Pointer 交互，不新增服务端服务、v1 无持久化。
 // 生命周期对齐 gamekeyboard.js（register/unregister）与 D-46 教训：切页暂停 rAF、dispose 彻底解绑。
 
@@ -9,14 +9,19 @@ const LEVEL_R      = { 1: 22, 2: 28, 3: 35, 4: 43 };        // R13 等级 → �
 const ORB_R        = { normal: 4, strong: 7 };              // R2/L4 强力体更大
 const ORB_SPEED    = { normal: 12, strong: 7.5 };           // R2 强力体更慢更硬
 const EXP_PER_LVL  = 50;                                    // R13 每级所需经验（满血喂体 +1）
-const AI_FEED_GARR = 22;                                    // R13 AI 自我喂经验的守军阈值
 const ORB_ICD      = 0.35;                                  // R4 能量体受击冷却（秒）
 const MAX_ORBS     = 380;                                   // 全场能量体硬上限（性能保护）
-const AI_MIN_GARR  = 8;                                     // R7 AI 出兵守军阈值
+const AI_MIN_GARR  = 8;                                     // R7 / R15-3 进攻波次的最低守军盈余（与储备线双重约束）
 const AI_SEND      = 0.65;                                  // R7 AI 每次派出守军比例
 const INIT_GARR    = 8;                                     // R1 开局有主星球初始守军
 const WORLD_W      = 1600, WORLD_H = 1000;                  // R1 固定世界坐标（指针按包围盒缩放）
 const STRONG_HP    = 5;                                     // R2 强力体血量
+// R15（H-033）AI 战略参数：威胁感知 / 防御回援 / 修血升级 / 主动进攻打分
+const AI_THREAT_RADIUS   = 220;   // R15-1 游荡体威胁半径
+const AI_DEFENSE_HOLD    = 6;     // R15-2 受威胁星球最低留守
+const AI_REINFORCE_MIN   = 10;    // R15-2 援军出发星球的守军盈余线
+const AI_UPGRADE_RESERVE = 52;    // R15-3 升级储备线（≥EXP_PER_LVL+2）
+const AI_ATTACK_MARGIN   = 1.4;   // R15-4 进攻玩家所需攻防比
 
 const COLORS = {
   player:  { main: '#4ade80', glow: 'rgba(74,222,128,.5)',  dark: '#0b331e' },
@@ -369,30 +374,111 @@ export function init(canvas, hooks = {}) {
     }
   }
 
-  function aiStep(f) {
+  /** R15-1：一次遍历 g.orbs 构建可见威胁视图（O(orbs)；只读公开实体，无加速生产/透视，R15-5）。 */
+  function buildThreatView() {
+    const threat = new Map();                    // planetId → 来犯体数量
+    for (const p of g.planets) {
+      if (!p.owner || p.owner === 'player') continue;
+      let t = 0;
+      for (const o of g.orbs) {
+        if (o.faction === p.owner) continue;
+        if (o.mode === 'attack' && o.planet === p) { t++; continue; }
+        if (o.mode === 'flight' && Math.hypot(o.tx - p.x, o.ty - p.y) <= p.r + 30) { t++; continue; }
+        if (o.mode === 'idle' && Math.hypot(o.x - p.x, o.y - p.y) <= AI_THREAT_RADIUS) { t++; }
+      }
+      if (t > 0) threat.set(p.id, t);
+    }
+    return threat;
+  }
+
+  function launchOrb(o, tx, ty) {
+    o.mode = 'flight'; o.planet = null; o.tx = tx; o.ty = ty; o.drainAcc = 0;
+  }
+
+  /** 找最近的友邻盈余星球（守军 - AI_DEFENSE_HOLD ≥ minSurplus；不承担受威胁星球的回援）。 */
+  function nearestDonor(p, f, minSurplus, threat) {
+    let best = null, bd = 1e9;
+    for (const q of g.planets) {
+      if (q === p || q.owner !== f) continue;
+      if (threat && threat.has(q.id)) continue;
+      if (q.garrison.length - AI_DEFENSE_HOLD < minSurplus) continue;
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d < bd) { bd = d; best = q; }
+    }
+    return best;
+  }
+
+  /** R15-2 防御回援 + R15-3 修血队：抵达即走 donateOrDock（受损 +1 血 / 满血喂经验 / 入驻）。 */
+  function sendSupport(p, f, needCount, threat) {
+    const q = nearestDonor(p, f, AI_REINFORCE_MIN, threat);
+    if (!q) return 0;
+    const surplus = q.garrison.length - AI_DEFENSE_HOLD;
+    const n = Math.min(surplus, Math.max(needCount, 4));
+    const send = q.garrison.slice(0, n);
+    q.garrison = q.garrison.slice(n);
+    for (const o of send) launchOrb(o, p.x, p.y);
+    return send.length;
+  }
+
+  /** R15-4 进攻重估：移除 -55 恒定罚分；动态防御含守军/血量/增援期望；玩家需满足攻防比闸。 */
+  function aiTargets(p, f) {
+    const atk = Math.max(0, p.garrison.length - AI_DEFENSE_HOLD);
+    const out = [];
+    for (const q of g.planets) {
+      if (q.owner === f) continue;
+      let reinforce = 0;                         // 增援期望：目标方自己的来援 / 中立星的第三方争夺体（不含己方进攻波）
+      for (const o of g.orbs) {
+        if (o.mode !== 'flight' || Math.hypot(o.tx - q.x, o.ty - q.y) > q.r + 30) continue;
+        if (q.owner ? o.faction === q.owner : o.faction !== f) reinforce += 6;
+      }
+      const def = q.garrison.length * 6 + q.hp * 0.25 + reinforce;
+      const ratio = atk / Math.max(1, def / 6);
+      if (q.owner === 'player' && ratio < AI_ATTACK_MARGIN) continue;
+      const s = (q.owner ? 40 : 55) - Math.hypot(q.x - p.x, q.y - p.y) * 0.22 - def
+        + (q.owner === 'player' ? 15 : 0);
+      out.push({ id: q.id, owner: q.owner, score: s, def, ratio });
+    }
+    return out.sort((a, b) => b.score - a.score);
+  }
+
+  /** H-033 / R15：决策分层 L0 威胁视图 → L1 防御 → L2 经济（修血+升级）→ L3 进攻。 */
+  function aiStep(f, threat = buildThreatView()) {
     const mine = g.planets.filter(p => p.owner === f);
+    // L1 防御：受威胁星球冻结出兵，由最近的友邻盈余星球派援军/修血队
     for (const p of mine) {
-      if (p.level < 4 && p.hp >= p.maxHp && p.garrison.length > AI_FEED_GARR) {
-        const n = Math.min(12, p.garrison.length - 14);
-        const send = p.garrison.slice(0, n);
-        p.garrison = p.garrison.slice(n);
-        for (const o of send) { o.mode = 'flight'; o.planet = null; o.tx = p.x; o.ty = p.y; }
-        continue;
+      const t = threat.get(p.id) || 0;
+      if (!t) continue;
+      const need = Math.max(0, AI_DEFENSE_HOLD - p.garrison.length) + t + (p.hp < p.maxHp ? 4 : 0);
+      sendSupport(p, f, need, threat);
+    }
+    // L2 / L3：未受威胁星球先经济后进攻
+    for (const p of mine) {
+      if (threat.has(p.id)) continue;              // 受威胁冻结出兵（R15-2）
+      // R15-3 修血优先：受损且友邻守军充裕 → 派修血队（抵达按 R12 体-1血/星+1血）
+      if (p.hp < p.maxHp) { sendSupport(p, f, 8, threat); continue; }
+      // R15-3 定量储备升级：守军到储备线后一次性喂足 50-exp 所需经验（确保升级真实发生）
+      if (p.level < 4 && p.garrison.length >= AI_UPGRADE_RESERVE) {
+        const needExp = EXP_PER_LVL - p.exp;
+        // 储备线 52 保证一次性喂足 50 经验后仍留 ≥2 守军，升级真实发生
+        const n = Math.min(Math.max(0, p.garrison.length - 2), needExp);
+        if (n > 0) {
+          const send = p.garrison.slice(0, n);
+          p.garrison = p.garrison.slice(n);
+          for (const o of send) launchOrb(o, p.x, p.y);
+          continue;
+        }
       }
-      if (p.garrison.length < AI_MIN_GARR) continue;
-      let best = null, bs = -1e9;
-      for (const q of g.planets) {
-        if (q.owner === f) continue;
-        const d = Math.hypot(q.x - p.x, q.y - p.y);
-        const def = q.garrison.length * 6 + q.hp * 0.25;
-        const s = (q.owner ? 0 : 55) - d * 0.22 - def;
-        if (s > bs) { bs = s; best = q; }
-      }
+      // L3 进攻：储备线与出兵线双重约束，防 AI 自掏空城
+      if (p.garrison.length < AI_UPGRADE_RESERVE) continue;
+      if (p.garrison.length - AI_DEFENSE_HOLD < AI_MIN_GARR) continue;
+      const best = aiTargets(p, f)[0];
       if (!best) continue;
-      const n = Math.max(4, Math.floor(p.garrison.length * AI_SEND));
+      const q = g.planets[best.id];
+      const n = Math.min(Math.max(4, Math.floor((p.garrison.length - AI_DEFENSE_HOLD) * AI_SEND)),
+        p.garrison.length - AI_DEFENSE_HOLD);
       const send = p.garrison.slice(0, n);
       p.garrison = p.garrison.slice(n);
-      for (const o of send) { o.mode = 'flight'; o.planet = null; o.tx = best.x; o.ty = best.y; }
+      for (const o of send) launchOrb(o, q.x, q.y);
     }
   }
 
@@ -455,10 +541,15 @@ export function init(canvas, hooks = {}) {
       for (const p of g.planets) p.garrison = p.garrison.filter(o => !dead.has(o));
       for (const o of dead) g.selected.delete(o);
     }
-    // ⑤ R7 敌方 AI（红蓝互不隶属）
+    // ⑤ R7 / R15-2 敌方 AI（红蓝互不隶属；受威胁时决策加密为 0.5s，正常 2.2~3.8s）
     for (const f of ['red', 'blue']) {
       g.aiT[f] -= dt;
-      if (g.aiT[f] <= 0) { g.aiT[f] = 2.2 + Math.random() * 1.6; aiStep(f); }
+      if (g.aiT[f] <= 0) {
+        const threat = buildThreatView();
+        g.aiT[f] = g.planets.some(p => p.owner === f && threat.has(p.id))
+          ? 0.5 : (2.2 + Math.random() * 1.6);
+        aiStep(f, threat);
+      }
     }
     // ⑥ R8 胜负：全部星球同阵营
     if (!g.winner) {
@@ -725,6 +816,63 @@ export function init(canvas, hooks = {}) {
       orbs: g.orbs.map(o => ({ id: o.id, faction: o.faction, hp: o.hp, strong: o.strong,
         mode: o.mode, drainAcc: o.drainAcc })),
       lastDead: g.lastDead.slice(),
+    }),
+    // H-033 / R15（FT-112~114）：确定性 AI 战略场景与决策钩子（屏蔽生产与随机计时）
+    aiScenario: (cfg = {}) => {
+      g.orbs = []; g.selected.clear(); g.winner = null; g.lastDead = [];
+      for (const p of g.planets) {
+        p.owner = null; p.level = 1; p.r = LEVEL_R[1]; p.maxHp = MAX_HP; p.hp = MAX_HP;
+        p.exp = 0; p.lastHitBy = null; p.garrison = []; p.acc = -1000; p.accS = -1000;
+      }
+      g.aiT = { red: 999, blue: 999 };
+      for (const q of cfg.planets || []) {
+        const p = g.planets[q.id];
+        if (!p) continue;
+        if (q.owner !== undefined) p.owner = q.owner;
+        if (q.level !== undefined) {
+          p.level = q.level; p.r = LEVEL_R[q.level]; p.maxHp = MAX_HP + (q.level - 1) * 50; p.hp = p.maxHp;
+        }
+        if (q.hp !== undefined) p.hp = q.hp;
+        if (q.exp !== undefined) p.exp = q.exp;
+        for (let i = 0; i < (q.garrison || 0); i++) spawnOrb(p, !!q.strong);
+      }
+      for (const s of cfg.orbs || []) {
+        const strong = !!s.strong;
+        const o = {
+          id: g.uid++, faction: s.faction || 'player', hp: strong ? STRONG_HP : 1, strong,
+          r: strong ? ORB_R.strong : ORB_R.normal,
+          speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
+          mode: s.mode || 'idle', planet: s.planetId !== undefined ? g.planets[s.planetId] : null,
+          ring: 0, angle: 0, icd: 0, tx: s.tx || 0, ty: s.ty || 0, drainAcc: 0,
+        };
+        o.x = s.x !== undefined ? s.x : (o.planet ? o.planet.x + o.planet.r + 8 : (s.tx || 0));
+        o.y = s.y !== undefined ? s.y : (o.planet ? o.planet.y : (s.ty || 0));
+        g.orbs.push(o);
+      }
+      if (cfg.aiT) g.aiT = { ...g.aiT, ...cfg.aiT };
+      draw();
+      return debug.aiProbe();
+    },
+    aiStepNow: f => {
+      const threat = buildThreatView();
+      const threatened = g.planets.some(p => p.owner === f && threat.has(p.id));
+      if (threatened) g.aiT[f] = 0.5;
+      aiStep(f, threat);
+      draw();
+      return { ...debug.aiProbe(), threatened };
+    },
+    aiTargets: (f, id) => {
+      const p = g.planets[id];
+      return p ? aiTargets(p, f) : [];
+    },
+    aiProbe: () => ({
+      aiT: { ...g.aiT },
+      threat: [...buildThreatView().entries()],
+      planets: g.planets.map(p => ({ id: p.id, owner: p.owner, level: p.level, hp: p.hp,
+        maxHp: p.maxHp, exp: p.exp, garrison: p.garrison.length })),
+      flights: g.orbs.filter(o => o.mode === 'flight').map(o => ({ id: o.id, faction: o.faction, tx: o.tx, ty: o.ty })),
+      attack: g.orbs.filter(o => o.mode === 'attack').map(o => ({ id: o.id, faction: o.faction, planetId: o.planet?.id })),
+      orbCount: g.orbs.length,
     }),
     forceWinner: f => { g.winner = f; notifyWinner(f); draw(); return g.winner; },
     restart: () => { reset(); draw(); return debug.state(); },
