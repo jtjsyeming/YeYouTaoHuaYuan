@@ -96,8 +96,8 @@ ft('FT-108', 'planetwar', 'PW-04 L4 皮肤定款与易主不换肤（R14-1~4，H
       const D = window.__planetwar;
       const before = D.state().planets.map(p => p.skin);
       const l4 = D.feedToL4(1, 'player');                 // 玩家星喂满到 L4
-      const fallNeutral = D.planetFall(1, 'red');         // 有主 → 中立
-      const fallRed = D.planetFall(1, 'red');             // 中立 → 归红方
+      const fallNeutral = D.planetFall(1, 'red');         // 有主 → 中立（R6 第一段）
+      const fallRed = D.claimNeutral(1, 'red');           // R17 血条占领：中立 → 归红方
       const aiRed = D.feedToL4(0, 'red');                 // AI 红方同规则
       const aiBlue = D.feedToL4(2, 'blue');               // AI 蓝方同规则
       return { before, l4, fallNeutral, fallRed, aiRed, aiBlue, skinCount: D.skinCount };
@@ -212,18 +212,23 @@ ft('FT-111', 'planetwar', 'PW-07 整数滴血判据：特级体攻城离散 tick
         for (let k = 0; k < STEPS_PER_SEC; k++) dualMid.push(D.step(DT).planets[4].hp);
         dual.push(D.attackProbe().planets[4].hp);
       }
-      // ③ 归属判据：两阵营先后攻同一中立星，lastHitBy 每帧取最后攻击方不回退
+      // ③ 归属判据：两阵营先后攻第三方有主星，lastHitBy 每帧取最后攻击方；打空回中立（R6 第一段，R17 废止中立归属分支）
       const flip = [];
       for (const order of [['red', 'blue'], ['blue', 'red']]) {
-        D.attackSetup(4, order.map(f => ({ faction: f, strong: true })), null);
+        D.attackSetup(4, order.map(f => ({ faction: f, strong: true })), 'player');
         const pr = D.step(DT);
         const lastHitBy = pr.planets[4].lastHitBy;
-        const fall = D.planetFall(4);                     // 不传参，沿用攻城产生的 lastHitBy
+        const fall = D.planetFall(4);                     // 有主 → 中立，不重置 level/skin
         flip.push({ order, lastHitBy, ownerAfterFall: fall.owner,
           hpInt: Number.isInteger(pr.planets[4].hp) && pr.orbs.every(o => Number.isInteger(o.hp)) });
       }
+      // R17：中立星 hp 不被攻城磨掉、lastHitBy 不设置，占领改走血条
+      D.attackSetup(4, [{ faction: 'red', strong: true }], null);
+      const neutralProbe = D.step(DT, 4);
+      const neutralHpKept = neutralProbe.planets[4].hp === neutralProbe.planets[4].maxHp
+        && neutralProbe.planets[4].lastHitBy === null;
       return { hpSeries, planetSeries, allInt, orbGoneAtTick5, noDrainAfterTick5,
-        dual, dualMid, flip, headDisplay: hpSeries.map(v => String(v)) };
+        dual, dualMid, flip, neutralHpKept, headDisplay: hpSeries.map(v => String(v)) };
     });
     const seqOk = JSON.stringify(r.hpSeries.slice(0, 5)) === JSON.stringify([4, 3, 2, 1, 0]);
     const planetOk = JSON.stringify(r.planetSeries) === JSON.stringify([49, 48, 47, 46, 45, 45]);
@@ -231,13 +236,13 @@ ft('FT-111', 'planetwar', 'PW-07 整数滴血判据：特级体攻城离散 tick
     const dualOk = JSON.stringify(r.dual) === JSON.stringify([48, 46, 44])
       && r.dualMid.every(Number.isInteger)
       && r.dualMid.every((v, i) => i === 0 || i % 4 === 3 || v === r.dualMid[i - 1]);
-    const flipOk = r.flip.every((f, i) => f.hpInt && f.lastHitBy === f.order[1] && f.ownerAfterFall === f.order[1]);
+    const flipOk = r.flip.every((f, i) => f.hpInt && f.lastHitBy === f.order[1] && f.ownerAfterFall === null);
     return {
       pass: staticOk && ready.ok && seqOk && planetOk && intOk && r.orbGoneAtTick5
-        && r.noDrainAfterTick5 && dualOk && flipOk && errs.length === 0,
-      expect: '源码无 p.hp/o.hp -= dt；单特级体 o.hp 恰 4,3,2,1,0 且头显无小数点，planet 每秒 -1；双体每秒 -2 阶梯离散；第 5 tick 死亡回收后不再扣血；lastHitBy 每帧取最后攻击方',
+        && r.noDrainAfterTick5 && dualOk && flipOk && r.neutralHpKept && errs.length === 0,
+      expect: '源码无 p.hp/o.hp -= dt；单特级体 o.hp 恰 4,3,2,1,0 且头显无小数点，planet 每秒 -1；双体每秒 -2 阶梯离散；第 5 tick 死亡回收后不再扣血；有主星 lastHitBy 每帧取最后攻击方、打空回中立；R17 中立星 hp 恒满不磨空',
       actual: { ready: ready.ok, staticOk, seqOk, planetOk, intOk, dualOk, flipOk,
-        ...r, errors: errs.slice(0, 4) },
+        neutralHpKept: r.neutralHpKept, ...r, errors: errs.slice(0, 4) },
     };
   } finally { await bc.close(); }
 });
@@ -304,7 +309,7 @@ ft('FT-113', 'planetwar', 'PW-09 定量储备升级与修血队（R15-3，H-033�
       D.aiScenario({ planets: [{ id: 0, owner: 'red', garrison: 52 }] });
       const up0 = D.aiStepNow('red');
       const upFlights = up0.flights.filter(f => f.faction === 'red' && f.tx === 200 && f.ty === 100).length;
-      D.step(0.05, 120);                                 // 6s 让自喂体抵达结算
+      D.step(0.05, 200);                                 // 10s 让最外环自喂体抵达并逐秒转化（R18 轨道环外扩）
       const upgraded = D.aiProbe().planets[0];
       // ② 修血：受损 AI 星球 + 富余友邻 → 派修血队抵达按 R12 回血
       D.aiScenario({
@@ -490,21 +495,21 @@ ft('FT-116', 'planetwar', 'PW-12 星球自转：rot 单调/方向一致、帧序
   } finally { await bc.close(); }
 });
 
-ft('FT-117', 'planetwar', 'PW-13 生产韧性：触顶 acc 不空耗、单星软上限、全场不停摆（D-138）', async (browser, ctx) => {
+ft('FT-117', 'planetwar', 'PW-13 生产韧性：触顶 acc 不空耗、无限生产不停摆（D-138 / R18）', async (browser, ctx) => {
   const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
-  const staticOk = /const MAX_ORBS\s*=\s*520\b/.test(src)
-    && src.includes('PROD_GARR_CAP = 50') && src.includes('ACC_HOLD_MAX  = 5')
-    && src.includes('g.orbs.length < MAX_ORBS');
+  const staticOk = /const MAX_ORBS\s*=\s*1000\b/.test(src)
+    && !src.includes('PROD_GARR_CAP') && /const ACC_HOLD_MAX\s*=\s*5\b/.test(src)
+    && src.includes('g.orbs.length < MAX_ORBS') && src.includes('const CELL = 24');
   const { ctx: bc, page, errs } = await fresh(browser);
   try {
     await open(page, ctx.base + '/planetwar', 900);
     const ready = await waitReady(page);
     const r = await page.evaluate(() => {
       const D = window.__planetwar, DT = 0.05;
-      // ① 全场触顶 520 体：acc 保留待产、钳 ≤5，消耗 1 体后 1s 内复产且无爆量
+      // ① 全场触顶 1000 体：acc 保留待产、钳 ≤5，消耗 1 体后 1s 内复产且无爆量
       const c0 = D.prodSetup({
         planets: [{ id: 0, owner: 'red', acc: 3 }, { id: 1, owner: 'player', acc: 3 }, { id: 4, owner: 'blue', acc: 3 }],
-        totalOrbs: 520,
+        totalOrbs: 1000,
       });
       const hold = D.step(DT, 20).planets.map(p => p.acc);
       const atCap = D.prodProbe();
@@ -513,9 +518,9 @@ ft('FT-117', 'planetwar', 'PW-13 生产韧性：触顶 acc 不空耗、单星软
       const beforeResume = D.prodProbe();
       D.step(DT, 20);
       const resumed = D.prodProbe();
-      // ② 单星守军 ≥50 停产，邻星正常产
+      // ② R18：单星守军 120 仍持续生产（软上限已取消）
       D.prodSetup({
-        planets: [{ id: 0, owner: 'red', garrison: 50 },
+        planets: [{ id: 0, owner: 'red', garrison: 120 },
           { id: 3, owner: 'player', garrison: 8 }, { id: 4, owner: 'blue', garrison: 0 }],
       });
       const capBefore = D.prodProbe();
@@ -542,18 +547,18 @@ ft('FT-117', 'planetwar', 'PW-13 生产韧性：触顶 acc 不空耗、单星软
         capPlanet4: [capBefore.planets[4].garrison, capAfter.planets[4].garrison],
         capAcc0: capAfter.planets[0].acc, stalled, maxOrbs, maxRate, totalProd: prev };
     });
-    const holdOk = r.atCapOrbs === 520
+    const holdOk = r.atCapOrbs === 1000
       && r.owned.every(i => r.hold[i] >= 3 && r.hold[i] <= 5)
       && r.atCapAcc.every(v => v <= 5);
-    const resumeOk = r.resumeDelta >= 1 && r.resumeDelta <= 5 && r.resumedOrbs === 520;
-    const softCapOk = r.capPlanet0[0] === 50 && r.capPlanet0[1] === 50
+    const resumeOk = r.resumeDelta >= 1 && r.resumeDelta <= 5 && r.resumedOrbs === 1000;
+    const noSoftCapOk = r.capPlanet0[0] === 120 && r.capPlanet0[1] > 120
       && r.capPlanet3[1] > r.capPlanet3[0] && r.capPlanet4[1] > r.capPlanet4[0]
       && r.capAcc0 <= 5;
-    const neverStallOk = r.stalled === 0 && r.maxOrbs <= 520 && r.maxRate <= 5 && r.totalProd > 0;
+    const neverStallOk = r.stalled === 0 && r.maxOrbs <= 1000 && r.maxRate <= 30 && r.totalProd > 0;
     return {
-      pass: staticOk && ready.ok && holdOk && resumeOk && softCapOk && neverStallOk && errs.length === 0,
-      expect: '源码 MAX_ORBS=520/PROD_GARR_CAP=50/ACC_HOLD_MAX=5；触顶时 acc 保留 ≤5 不空耗、释放 1 位后 1s 内复产 ≤5 体；单星守军 50 停产而邻星正常产；真实开局 60s 每秒均有产出且无爆量',
-      actual: { ready: ready.ok, staticOk, holdOk, resumeOk, softCapOk, neverStallOk, ...r, errors: errs.slice(0, 4) },
+      pass: staticOk && ready.ok && holdOk && resumeOk && noSoftCapOk && neverStallOk && errs.length === 0,
+      expect: '源码 MAX_ORBS=1000/无 PROD_GARR_CAP/ACC_HOLD_MAX=5/网格 cell=24；触顶时 acc 保留 ≤5 不空耗、释放 1 位后 1s 内复产 ≤5 体；单星守军 120 仍持续生产；真实开局 60s 每秒均有产出且无爆量',
+      actual: { ready: ready.ok, staticOk, holdOk, resumeOk, noSoftCapOk, neverStallOk, ...r, errors: errs.slice(0, 4) },
     };
   } finally { await bc.close(); }
 });
@@ -561,7 +566,7 @@ ft('FT-117', 'planetwar', 'PW-13 生产韧性：触顶 acc 不空耗、单星软
 ft('FT-118', 'planetwar', 'PW-14 持续回血：接触驻停逐秒 1 滴、回满入驻、普通体湮灭、易主转攻城（D-139）', async (browser, ctx) => {
   const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
   const staticOk = src.includes('feedOrDock') && !src.includes('donateOrDock')
-    && src.includes("o.mode = 'heal'") && src.includes("o.mode === 'heal' && o.planet === p")
+    && src.includes("o.mode = 'heal'") && src.includes("(o.mode === 'heal' || o.mode === 'feed') && o.planet === p")
     && src.includes('const cp = contactPoint(p, o.x, o.y, o)');
   const { ctx: bc, page, errs } = await fresh(browser);
   try {
@@ -632,11 +637,199 @@ ft('FT-118', 'planetwar', 'PW-14 持续回血：接触驻停逐秒 1 滴、回�
       && JSON.stringify(r.planetSeries) === JSON.stringify([47, 48, 49, 50])
       && r.modes.every(m => m === 'heal') && r.docked;
     const normalOk = r.normalBefore === 49 && r.normalAfter === 50 && r.normalGone;
-    const fallOk = r.fallOwner === null && r.turnAttack && r.attackLastHitBy === 'player';
+    const fallOk = r.fallOwner === null && r.turnAttack && r.attackLastHitBy === null;
     return {
       pass: staticOk && ready.ok && stayOk && healOk && normalOk && fallOk && errs.length === 0,
-      expect: '源码 heal 态/planetFall 钩子/sendSupport 接触点到位且无 donateOrDock；强体接触点驻停（间隙≥-1、跳变与漂移≤2px），星球 47→48→49→50、体 4→3→2→1 后回满 dock；普通体 1s 湮灭换 1 血；易主后 heal 体原地转 attack',
+      expect: '源码 heal 态/planetFall 钩子/sendSupport 接触点到位且无 donateOrDock；强体接触点驻停（间隙≥-1、跳变与漂移≤2px），星球 47→48→49→50、体 4→3→2→1 后回满 dock；普通体 1s 湮灭换 1 血；易主回中立后 heal 体原地转 attack（R17 中立星不写 lastHitBy）',
       actual: { ready: ready.ok, staticOk, stayOk, healOk, normalOk, fallOk, ...r, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-119', 'planetwar', 'PW-15 无限生产与环外扩 + AI 解冻 + 互撞网格等价（R18 / D-140）', async (browser, ctx) => {
+  const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
+  const staticOk = /const MAX_ORBS\s*=\s*1000\b/.test(src) && !src.includes('PROD_GARR_CAP')
+    && src.includes('o.ring = Math.floor(p.garrison.length / 10)')
+    && src.includes('const CELL = 24, buckets = new Map()');
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar, DT = 0.05;
+      // ① 守军 120：ring 0~11 各 10 个、无封顶重叠，继续生产外扩到 ring 12
+      const c0 = D.prodSetup({ planets: [{ id: 0, owner: 'red', garrison: 120 }] });
+      const rings0 = c0.planets[0].rings;
+      const counts = Array(12).fill(0);
+      for (const r of rings0) if (r < 12) counts[r]++;
+      D.step(DT, 20);
+      const after = D.prodProbe();
+      const rings1 = after.planets[0].rings;
+      // ② AI 解冻：守军越过 52 后 L2 喂经验升级与 L3 进攻波均恢复
+      D.aiScenario({ planets: [{ id: 0, owner: 'red', garrison: 60 }] });
+      const up0 = D.aiStepNow('red');
+      const upFlights = up0.flights.filter(f => f.faction === 'red').length;
+      D.step(DT, 200);                                    // 10s：抵达并逐秒转化经验
+      const upgraded = D.aiProbe().planets[0];
+      D.aiScenario({ planets: [{ id: 0, owner: 'red', level: 4, garrison: 60 }] });
+      const atk = D.aiStepNow('red');
+      const attackFlights = atk.flights.filter(f => f.faction === 'red').length;
+      // ③ 网格化互撞与旧 O(n²) 等价性抽样
+      const parity = D.collisionParity();
+      return { rings0Min: Math.min(...rings0), rings0Max: Math.max(...rings0),
+        perRingOk: counts.every(n => n === 10), garrisonAfter: after.planets[0].garrison,
+        rings1Max: Math.max(...rings1), upFlights, upgraded, attackFlights, parity };
+    });
+    const ringOk = r.rings0Min === 0 && r.rings0Max === 11 && r.perRingOk
+      && r.garrisonAfter === 121 && r.rings1Max === 12;
+    const aiUnfrozen = r.upFlights >= 50 && r.upgraded.level >= 2
+      && r.upgraded.maxHp >= 100 && r.attackFlights >= 4;
+    const parityOk = r.parity.parity && r.parity.hits > 0 && r.parity.tested === 120;
+    return {
+      pass: staticOk && ready.ok && ringOk && aiUnfrozen && parityOk && errs.length === 0,
+      expect: '120 体 ring 0~11 各 10 个、1s 后产出第 121 体落 ring 12；AI 守军 60 越过 52 后 L2 喂经验真实升级、L3 产生进攻波；网格化互撞与旧 O(n²) 120 体混合场景逐帧一致',
+      actual: { ready: ready.ok, staticOk, ringOk, aiUnfrozen, parityOk, ...r, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-120', 'planetwar', 'PW-16 中立星球争夺血条：独立计数、不衰减、先满 50 占领（R17）', async (browser, ctx) => {
+  const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
+  const staticOk = src.includes('p.contest[o.faction] = (p.contest[o.faction] || 0) + 1')
+    && src.includes('CONTEST_WIN') && src.includes('function claimNeutralPlanet');
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar, DT = 0.05;
+      const normal = (faction, angle) => ({ faction, strong: false, angle });
+      // ① A 体消耗 3 → bar.player=3；撤离后不衰减、星球 hp 恒满
+      D.attackSetup(4, [normal('player', 0), normal('player', 0.7), normal('player', 1.4)], null);
+      const s1 = D.step(DT, 20).planets[4];
+      const s2 = D.step(DT, 60).planets[4];
+      // ② A/B 同时接触各自独立计数
+      D.attackSetup(4, [normal('player', 0), normal('player', 0.7), normal('player', 1.4),
+        normal('red', 3.1), normal('red', 3.8)], null);
+      const dual = D.step(DT, 20).planets[4];
+      // ③ B 先计 2 格，A 先满 50 占领：B 条清零、胜者入驻、B 方攻城体转攻有主星
+      const specs = [
+        normal('red', 3.3), normal('red', 3.5),
+        ...Array.from({ length: 50 }, (_, k) => normal('player', k * 0.05)),
+        { faction: 'player', strong: true, angle: 2.7 },
+        ...Array.from({ length: 20 }, (_, k) => ({ faction: 'red', strong: true, angle: 3.7 + k * 0.1 })),
+      ];
+      D.attackSetup(4, specs, null);
+      const claimProbe = D.step(DT, 20);
+      const claim = claimProbe.planets[4];
+      const winnersDocked = claimProbe.orbs.filter(o => o.faction === 'player' && o.mode === 'garrison'
+        && o.planetId === 4).length;
+      const losersAttack = claimProbe.orbs.filter(o => o.faction === 'red' && o.mode === 'attack'
+        && o.planetId === 4).length;
+      return { a3: s1.contest, aKept: s2.contest, hpKept: s2.hp === s2.maxHp,
+        dual: dual.contest, claim: { owner: claim.owner, hp: claim.hp, maxHp: claim.maxHp,
+          contest: claim.contest, lastHitBy: claim.lastHitBy },
+        winnersDocked, losersAttack, stateContest: D.state().planets[4].contest };
+    });
+    const countOk = r.a3?.player === 3 && r.aKept?.player === 3 && r.hpKept
+      && r.dual?.player === 3 && r.dual?.red === 2;
+    const claimOk = r.claim.owner === 'player' && r.claim.hp === r.claim.maxHp
+      && r.claim.contest === null && r.stateContest === null
+      && r.winnersDocked >= 1 && r.losersAttack === 20;
+    return {
+      pass: staticOk && ready.ok && countOk && claimOk && errs.length === 0,
+      expect: 'A 消耗 3 → bar=3 且撤离不衰减、星 hp 恒满；A/B 独立计数 3/2；A 先满 50 占领、B 条清零、星 hp 满、胜者 dock、B 方 20 攻城体转攻有主星',
+      actual: { ready: ready.ok, staticOk, countOk, claimOk, ...r, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
+
+ft('FT-121', 'planetwar', 'PW-17 喂经验连续化：驻停逐秒 1 滴、燃尽湮灭无弹跳、升级与转回血（D-141）', async (browser, ctx) => {
+  const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
+  const staticOk = src.includes('function grantExp(p)') && src.includes("o.mode = 'feed'")
+    && src.includes("o.mode === 'feed'") && !src.includes('p.exp += 1;\n      o.hp -= 1');
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar, DT = 0.05, STEPS = 20;
+      // ① 强体喂满血 L1 星：驻停 5 秒逐秒 exp+1、体 5→0、全程无 dock 跳变
+      const init = D.flightSetup(4, [{ faction: 'player', strong: true }], 'player', 50);
+      const id = init.orbs[0].id;
+      let probe = init, arrival = null, minGap = Infinity, maxJump = 0, drift = 0;
+      let prev = { x: init.orbs[0].x, y: init.orbs[0].y };
+      const track = () => {
+        const o = probe.orbs.find(x => x.id === id);
+        if (!o) return null;
+        const p = probe.planets[4];
+        minGap = Math.min(minGap, Math.hypot(o.x - p.x, o.y - p.y) - (p.r + o.r));
+        maxJump = Math.max(maxJump, Math.hypot(o.x - prev.x, o.y - prev.y));
+        prev = { x: o.x, y: o.y };
+        return o;
+      };
+      for (let k = 0; k < 120; k++) {
+        probe = D.step(DT);
+        const o = track();
+        if (!o || o.mode === 'feed') { arrival = o ? { x: o.x, y: o.y } : null; break; }
+      }
+      const hpSeries = [], expSeries = [], modes = [];
+      for (let s = 1; s <= 5; s++) {
+        for (let k = 0; k < STEPS; k++) {
+          probe = D.step(DT);
+          const o = track();
+          if (o && arrival && o.mode === 'feed') drift = Math.max(drift, Math.hypot(o.x - arrival.x, o.y - arrival.y));
+        }
+        const orb = probe.orbs.find(o => o.id === id);
+        const dead = probe.lastDead.find(o => o.id === id);
+        hpSeries.push(orb ? orb.hp : (dead ? dead.hp : null));
+        expSeries.push(probe.planets[4].exp);
+        modes.push(orb?.mode ?? null);
+      }
+      const docked = probe.orbs.some(o => o.id === id && o.mode === 'garrison');
+      // ② 普通体 1 秒 1 经验湮灭
+      D.flightSetup(4, [{ faction: 'player', strong: false }], 'player', 50);
+      for (let k = 0; k < 120; k++) {
+        const p = D.step(DT);
+        if (p.orbs.some(o => o.mode === 'feed')) break;
+      }
+      const nBefore = D.attackProbe().planets[4].exp;
+      const nProbe = D.step(DT, STEPS);
+      const nAfter = nProbe.planets[4].exp;
+      const nGone = nProbe.orbs.length === 0;
+      // ③ 喂满 50 触发升级（+50 血上限回满）
+      D.flightSetup(4, Array.from({ length: 10 }, (_, k) => ({ faction: 'player', strong: true, angle: k * 0.6 })),
+        'player', 50);
+      for (let k = 0; k < 400; k++) D.step(DT);
+      const up = D.attackProbe().planets[4];
+      // ④ 喂一半星球被打损 → 转 heal 态
+      D.flightSetup(4, [{ faction: 'player', strong: true }], 'player', 50);
+      for (let k = 0; k < 120; k++) {
+        const p = D.step(DT);
+        if (p.orbs.some(o => o.mode === 'feed')) break;
+      }
+      const fId = D.attackProbe().orbs[0].id;
+      D.step(DT, STEPS * 2);
+      const expMid = D.attackProbe().planets[4].exp;
+      D.hurtPlanet(4, 45);
+      const switched = D.step(DT);
+      const turnHeal = switched.orbs.find(o => o.id === fId)?.mode === 'heal';
+      return { arrived: !!arrival, minGap, maxJump, drift, hpSeries, expSeries, modes, docked,
+        nBefore, nAfter, nGone, up: { level: up.level, maxHp: up.maxHp, hp: up.hp, exp: up.exp },
+        expMid, turnHeal };
+    });
+    const stayOk = r.arrived && r.minGap >= -1 && r.maxJump <= 2 && r.drift <= 2 && !r.docked;
+    const feedOk = JSON.stringify(r.hpSeries) === JSON.stringify([4, 3, 2, 1, 0])
+      && JSON.stringify(r.expSeries) === JSON.stringify([1, 2, 3, 4, 5])
+      && r.modes.slice(0, 4).every(m => m === 'feed') && r.modes[4] === null;
+    const normalOk = r.nBefore === 0 && r.nAfter === 1 && r.nGone;
+    const upgradeOk = r.up.level === 2 && r.up.maxHp === 100 && r.up.hp === 100;
+    const switchOk = r.expMid === 2 && r.turnHeal;
+    return {
+      pass: staticOk && ready.ok && stayOk && feedOk && normalOk && upgradeOk && switchOk && errs.length === 0,
+      expect: '强体驻停 5 秒 exp 1→2→3→4→5、体 4→3→2→1→0 湮灭无 dock 跳变（间隙≥-1、跳变与漂移≤2px）；普通体 1 秒 1 经验湮灭；50 经验升级 maxHp=100 回满；喂一半被打损转 heal',
+      actual: { ready: ready.ok, staticOk, stayOk, feedOk, normalOk, upgradeOk, switchOk,
+        ...r, errors: errs.slice(0, 4) },
     };
   } finally { await bc.close(); }
 });

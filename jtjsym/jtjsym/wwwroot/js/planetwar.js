@@ -2,6 +2,7 @@
 // 底本：Temp/planet-war-demo.html（用户已验收"可以用"），规则 R1~R14 与《81》《82》《83》一致；R15（H-033，《87》）AI 战略升级。
 // D-137 / R16（《88》，C-145）：攻城改接触驻停（派兵落点为表面接触点，不再环绕重算），全等级星球自转（光照层不随转）。
 // D-138 / D-139（《90》，C-146）：生产韧性（软/硬上限两级 + acc 不空耗），回血改接触驻停每秒 1 滴（heal 态）。
+// R17 / R18 / D-140 / D-141（《91》，C-147）：中立争夺血条制、无限生产与轨道环外扩（互撞网格化）、AI 解冻、喂经验驻停逐秒连续化。
 // 纯客户端实时模拟：60fps swarm + Canvas 渲染 + Pointer 交互，不新增服务端服务、v1 无持久化。
 // 生命周期对齐 gamekeyboard.js（register/unregister）与 D-46 教训：切页暂停 rAF、dispose 彻底解绑。
 
@@ -12,9 +13,9 @@ const ORB_R        = { normal: 4, strong: 7 };              // R2/L4 强力体�
 const ORB_SPEED    = { normal: 12, strong: 7.5 };           // R2 强力体更慢更硬
 const EXP_PER_LVL  = 50;                                    // R13 每级所需经验（满血喂体 +1）
 const ORB_ICD      = 0.35;                                  // R4 能量体受击冷却（秒）
-const MAX_ORBS     = 520;                                   // D-138 全场硬上限（纯性能护栏：50×9=450 驻守上限 + 飞行体，正常对局不可达）
-const PROD_GARR_CAP = 50;                                   // D-138 每星守军软上限（达标星暂停自产，其余星球不受影响）
-const ACC_HOLD_MAX  = 5;                                    // D-138 生产累加器上限（触顶时保留待产名额，空位释放不爆量）
+const MAX_ORBS     = 1000;                                  // R18 全场硬上限（纯失控护栏，正常对局不可达；互撞已网格化）
+const ACC_HOLD_MAX = 5;                                     // R18 生产累加器上限（仅全场硬上限触顶时保留待产名额，空位释放不爆量）
+const CONTEST_WIN  = 50;                                    // R17 中立星球争夺血条占领阈值（每消耗 1 体 +1 格）
 const AI_MIN_GARR  = 8;                                     // R7 / R15-3 进攻波次的最低守军盈余（与储备线双重约束）
 const AI_SEND      = 0.65;                                  // R7 AI 每次派出守军比例
 const INIT_GARR    = 8;                                     // R1 开局有主星球初始守军
@@ -291,6 +292,7 @@ export function init(canvas, hooks = {}) {
       id: i, x, y, level: lv, r: LEVEL_R[lv], owner,
       hp: MAX_HP, maxHp: MAX_HP, exp: 0,
       acc: 0, accS: 0, lastHitBy: null, garrison: [],
+      contest: owner ? null : { player: 0, red: 0, blue: 0 },  // R17：仅中立星有争夺血条
       skin: -1,                              // R14：-1 = 未定款，首次升到 L4 时随机定款
       rot: sr(i * 31 + 5)() * Math.PI * 2,   // R16-1：按 id 种子的初始相位（确定性可复现）
       rotV: (i % 2 ? -1 : 1) * ROT_SPEED,    // R16-1：奇偶方向交替、匀速自转
@@ -306,45 +308,45 @@ export function init(canvas, hooks = {}) {
     updateHud();
   }
 
+  // R18 轨道环外扩：每环 10 体，环内均分角度、逐环错相 36°（π/5），内圈占满自动外扩
   function spawnOrb(p, strong) {
     if (g.orbs.length >= MAX_ORBS) return;
-    const a = Math.random() * Math.PI * 2;
+    const idx = p.garrison.length, ring = Math.floor(idx / 10);
+    const a = (idx % 10) / 10 * Math.PI * 2 + ring * Math.PI / 5;
+    const orbitR = p.r + 8 + ring * 9;
     const o = {
       id: g.uid++, faction: p.owner,
-      x: p.x + Math.cos(a) * (p.r + 8), y: p.y + Math.sin(a) * (p.r + 8),
+      x: p.x + Math.cos(a) * orbitR, y: p.y + Math.sin(a) * orbitR,
       hp: strong ? STRONG_HP : 1, strong: !!strong,
       r: strong ? ORB_R.strong : ORB_R.normal,
       speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
-      mode: 'garrison', planet: p, ring: 0, angle: a, icd: 0, tx: 0, ty: 0,
+      mode: 'garrison', planet: p, ring, angle: a, icd: 0, tx: 0, ty: 0,
       drainAcc: 0,                           // R5 / D-134：攻城离散滴血累加器（攒满 1s 扣整 1 滴）
-      healAcc: 0,                            // D-139：回血驻停离散累加器（攒满 1s 体 -1 / 星 +1）
+      healAcc: 0,                            // D-139 / D-141：回血/喂经验驻停离散累加器（攒满 1s 体 -1）
     };
     p.garrison.push(o); g.orbs.push(o);
   }
 
   function dock(o, p) {
     o.mode = 'garrison'; o.planet = p;
-    o.ring = Math.min(Math.floor(p.garrison.length / 10), 2);
+    o.ring = Math.floor(p.garrison.length / 10);           // R18：去掉 min 封顶，逐环外扩
     o.angle = Math.atan2(o.y - p.y, o.x - p.x);
     p.garrison.push(o);
   }
 
-  // R12/R13 满血星球入驻结算（D-139 收窄：受损回血由 heal 态接管，本函数不再含回血）
-  // 满血未满级 → 经验 +1（攒满 50 升级）；L4 满血 → 无消耗入驻
-  function feedOrDock(o, p) {
-    if (p.level < 4) {
-      p.exp += 1;
-      o.hp -= 1;
-      if (p.exp >= EXP_PER_LVL) {
-        p.exp = 0; p.level += 1;
-        p.maxHp += 50; p.hp = p.maxHp;      // R13 升级 +50 血上限并回满
-        p.r = LEVEL_R[p.level];
-        // R14-1/3：首次到 L4 随机定款，皮肤跟随本体，此后不重随（玩家与 AI 同规则）
-        if (p.level === 4 && p.skin === -1) { p.skin = (Math.random() * SKINS.length) | 0; }
-      }
-      if (o.hp <= 0) return;
-      dock(o, p); return;
+  // R13/R14 经验 +1 与升级判定（D-141：feed 驻停态与调试入口共用；满 50 升级、+50 血上限回满、L4 定款）
+  function grantExp(p) {
+    p.exp += 1;
+    if (p.exp >= EXP_PER_LVL) {
+      p.exp = 0; p.level += 1;
+      p.maxHp += 50; p.hp = p.maxHp;
+      p.r = LEVEL_R[p.level];
+      if (p.level === 4 && p.skin === -1) { p.skin = (Math.random() * SKINS.length) | 0; }
     }
+  }
+
+  // D-141：L4 满血星球直接入驻（未满级满血由 feed 态驻停燃烧转化，不再瞬时喂经验 + dock 弹跳）
+  function feedOrDock(o, p) {
     dock(o, p);
   }
 
@@ -368,8 +370,9 @@ export function init(canvas, hooks = {}) {
     for (const o of g.selected) {
       if (o.hp <= 0) continue;
       if (o.mode === 'garrison' && o.planet) o.planet.garrison = o.planet.garrison.filter(x => x !== o);
-      const cp = (targetPlanet && (targetPlanet.owner !== o.faction || targetPlanet.hp < targetPlanet.maxHp))
-        ? contactPoint(targetPlanet, o.x, o.y, o) : null;   // D-139：受损友方星球同样直达表面接触点
+      const cp = (targetPlanet && (targetPlanet.owner !== o.faction
+        || targetPlanet.hp < targetPlanet.maxHp || targetPlanet.level < 4))
+        ? contactPoint(targetPlanet, o.x, o.y, o) : null;   // D-139 / D-141：受损或可喂经验的友方星球同样直达表面接触点
       o.mode = 'flight'; o.planet = null; o.healAcc = 0; o.drainAcc = 0;
       o.tx = cp ? cp.x : tx; o.ty = cp ? cp.y : ty;
     }
@@ -384,31 +387,45 @@ export function init(canvas, hooks = {}) {
     }
     if (best && bd < 14) {
       if (best.owner === o.faction) {
-        // D-139：受损友方星球改接触驻停回血（每秒 1 滴），不再瞬时捐血 + dock 跳变
+        // D-139：受损友方星球接触驻停回血；D-141：满血未满级接触驻停喂经验；L4 满血直接入驻
         if (best.hp < best.maxHp) {
           o.mode = 'heal'; o.planet = best; clampToContact(o, best); o.healAcc = 0;
+        } else if (best.level < 4) {
+          o.mode = 'feed'; o.planet = best; clampToContact(o, best); o.healAcc = 0;
         } else feedOrDock(o, best);
         return;
       }
-      o.mode = 'attack'; o.planet = best; clampToContact(o, best);
+      o.mode = 'attack'; o.planet = best; clampToContact(o, best); o.drainAcc = 0;
       return;
     }
     o.mode = 'idle';
   }
 
-  // R6 两段式攻城：有主打空 → 中立；中立打空 → 归最后攻击方。不重置 level 与 skin（R14-2）
+  // R6 第一段（有主→中立）+ R17：打空回中立并初始化争夺血条；R6 中立归最后攻击方分支已废止。
+  // 不重置 level 与 skin（R14-2），lastHitBy 仅保留给有主星球的攻城判据。
   function planetFall(p) {
-    const prev = p.owner;
-    p.owner = prev ? null : (p.lastHitBy || null);
+    p.owner = null;
     p.hp = p.maxHp; p.lastHitBy = null; p.acc = 0; p.accS = 0;
+    p.contest = { player: 0, red: 0, blue: 0 };
     const list = p.garrison; p.garrison = [];
     for (const o of list) {
-      if (p.owner && o.faction === p.owner) dock(o, p);
-      else { o.mode = 'attack'; o.planet = p; clampToContact(o, p); }
+      o.mode = 'attack'; o.planet = p; o.drainAcc = 0; clampToContact(o, p);
     }
-    // D-139：星球易主时正在回血的体原地转攻城，避免悬空指向
+    // D-139 / D-141：星球变中立时正在回血/喂经验的体原地转攻城，避免悬空指向
     for (const o of g.orbs) {
-      if (o.mode === 'heal' && o.planet === p) { o.mode = 'attack'; o.drainAcc = 0; }
+      if ((o.mode === 'heal' || o.mode === 'feed') && o.planet === p) { o.mode = 'attack'; o.drainAcc = 0; }
+    }
+  }
+
+  // R17 血条占领：胜者攻城体入驻轨道，其他阵营在星体上的攻城体原地转攻（现为有主星球，走 hp 磨制）
+  function claimNeutralPlanet(p, faction) {
+    p.owner = faction; p.hp = p.maxHp; p.contest = null; p.acc = 0; p.accS = 0; p.lastHitBy = null;
+    for (const o of g.orbs) {
+      if (o.planet !== p || o.hp <= 0) continue;
+      if (o.mode !== 'attack' && o.mode !== 'heal' && o.mode !== 'feed') continue;
+      o.drainAcc = 0;
+      if (o.faction === faction) dock(o, p);
+      else o.mode = 'attack';
     }
   }
 
@@ -528,12 +545,11 @@ export function init(canvas, hooks = {}) {
 
   function update(dt) {
     g.elapsed += dt;
-    // ① R16 星球自转（中立星球也转）+ R2 星球生产（D-138 生产韧性：软/硬上限两级 + acc 不空耗）
+    // ① R16 星球自转（中立星球也转）+ R18 无限生产（仅全场硬上限触顶时 acc 保留待产、不空耗）
     for (const p of g.planets) {
       p.rot += p.rotV * dt;
       if (!p.owner) continue;
-      // 软上限（囤积星自产暂停）或硬上限（全场触顶）：acc 保留待产且钳 ≤ACC_HOLD_MAX，不空耗不爆量
-      if (p.garrison.length >= PROD_GARR_CAP || g.orbs.length >= MAX_ORBS) {
+      if (g.orbs.length >= MAX_ORBS) {
         p.acc = Math.min(p.acc, ACC_HOLD_MAX);
         p.accS = Math.min(p.accS, ACC_HOLD_MAX);
         continue;
@@ -569,13 +585,18 @@ export function init(canvas, hooks = {}) {
         if (p.owner === o.faction) { dock(o, p); continue; }
         // D-137 接触驻停：不再每帧重算环绕坐标，位置固定在首次接触点（原地滴血）
         // R5（D-134 细化）：离散滴血 —— 累加帧时长，攒满 1s 扣整 1 滴，保持血量恒为整数
-        p.lastHitBy = o.faction;                               // 归属判据每帧保留（取最后攻击方）
         o.drainAcc += dt;
-        while (o.drainAcc >= 1) {
-          o.drainAcc -= 1;
-          p.hp -= 1; o.hp -= 1;                                // 双方各扣整 1 滴
+        if (p.owner === null) {
+          // R17 中立星争夺血条：星球 hp 恒满不磨空，仅攻城体每秒自损 1 滴（死亡后由 ④ 段累加阵营血条）
+          while (o.drainAcc >= 1) { o.drainAcc -= 1; o.hp -= 1; }
+        } else {
+          p.lastHitBy = o.faction;                             // 有主星球攻城判据每帧保留（取最后攻击方）
+          while (o.drainAcc >= 1) {
+            o.drainAcc -= 1;
+            p.hp -= 1; o.hp -= 1;                              // 双方各扣整 1 滴
+          }
+          if (p.hp <= 0) planetFall(p);                        // 滴血后判定，有主 → 中立（R6 第一段）
         }
-        if (p.hp <= 0) planetFall(p);                          // 滴血后判定，移出原帧首位置
       } else if (o.mode === 'heal') {
         // D-139 回血驻停：与 attack 同构，位置固定在接触点，每秒整 1 滴体 -1 / 星 +1
         const p = o.planet;
@@ -587,12 +608,39 @@ export function init(canvas, hooks = {}) {
           o.hp -= 1;
           p.hp = Math.min(p.maxHp, p.hp + 1);
         }
+      } else if (o.mode === 'feed') {
+        // D-141 喂经验驻停：接触点每秒整 1 滴体 -1 / 星 exp +1，燃尽湮灭不 dock
+        const p = o.planet;
+        if (p.owner !== o.faction) { o.mode = 'attack'; o.drainAcc = 0; continue; }  // 易主保护
+        if (p.hp < p.maxHp) { o.mode = 'heal'; o.healAcc = 0; continue; }            // 回血优先于喂经验
+        if (p.level >= 4) { dock(o, p); continue; }                                  // 无可喂，入驻
+        o.healAcc += dt;
+        while (o.healAcc >= 1 && p.level < 4) {
+          o.healAcc -= 1;
+          o.hp -= 1;
+          grantExp(p);
+        }
       }
     }
-    // ③ R4 体-体互撞：不同阵营重叠各扣 1 血（带 ICD）
+    // ③ R4 / R18 体-体互撞：空间哈希网格（cell=24px，只检 3×3 邻桶），按旧 O(n²) 的 (i,j) 顺序判定，口径不变
+    const CELL = 24, buckets = new Map();
     for (let i = 0; i < g.orbs.length; i++) {
-      const a = g.orbs[i];
-      for (let j = i + 1; j < g.orbs.length; j++) {
+      const o = g.orbs[i];
+      const k = `${Math.floor(o.x / CELL)},${Math.floor(o.y / CELL)}`;
+      let b = buckets.get(k);
+      if (!b) { b = []; buckets.set(k, b); }
+      b.push(i);
+    }
+    for (let i = 0; i < g.orbs.length; i++) {
+      const a = g.orbs[i], cx = Math.floor(a.x / CELL), cy = Math.floor(a.y / CELL);
+      const cand = [];
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+        const b = buckets.get(`${cx + ox},${cy + oy}`);
+        if (!b) continue;
+        for (const j of b) if (j > i) cand.push(j);
+      }
+      cand.sort((u, v) => u - v);
+      for (const j of cand) {
         const b = g.orbs[j];
         if (a.faction === b.faction) continue;
         const dx = a.x - b.x; if (dx > 16 || dx < -16) continue;
@@ -603,13 +651,21 @@ export function init(canvas, hooks = {}) {
         }
       }
     }
-    // ④ 死亡清理
+    // ④ 死亡清理 + R17 中立星争夺血条（攻城体死亡一律给所属阵营 +1 格，先满 50 者占领）
     if (g.orbs.some(o => o.hp <= 0)) {
-      const dead = new Set(g.orbs.filter(o => o.hp <= 0));
-      g.lastDead = [...dead].map(o => ({ id: o.id, hp: o.hp, faction: o.faction }));
+      const dead = g.orbs.filter(o => o.hp <= 0);
+      const deadSet = new Set(dead);
+      g.lastDead = dead.map(o => ({ id: o.id, hp: o.hp, faction: o.faction }));
       g.orbs = g.orbs.filter(o => o.hp > 0);
-      for (const p of g.planets) p.garrison = p.garrison.filter(o => !dead.has(o));
+      for (const p of g.planets) p.garrison = p.garrison.filter(o => !deadSet.has(o));
       for (const o of dead) g.selected.delete(o);
+      for (const o of dead) {
+        const p = o.planet;
+        if (o.mode !== 'attack' || !p || p.owner !== null) continue;
+        if (!p.contest) p.contest = { player: 0, red: 0, blue: 0 };
+        p.contest[o.faction] = (p.contest[o.faction] || 0) + 1;
+        if (p.contest[o.faction] >= CONTEST_WIN) claimNeutralPlanet(p, o.faction);
+      }
     }
     // ⑤ R7 / R15-2 敌方 AI（红蓝互不隶属；受威胁时决策加密为 0.5s，正常 2.2~3.8s）
     for (const f of ['red', 'blue']) {
@@ -769,6 +825,17 @@ export function init(canvas, hooks = {}) {
         ctx.fillStyle = 'rgba(226,232,240,.65)'; ctx.font = '11px sans-serif';
         ctx.fillText(`EXP ${p.exp}/${EXP_PER_LVL}`, p.x, p.y + p.r + 16);
       }
+      // R17 中立星球争夺血条：有进度的阵营各一条（宽 2×r，高 4px，间距 6px），占领后消失
+      if (!p.owner && p.contest) {
+        const bars = ['player', 'red', 'blue'].filter(f => (p.contest[f] || 0) > 0);
+        const bw = p.r * 2, bx = p.x - p.r, by0 = p.y + p.r + 22;
+        for (let i = 0; i < bars.length; i++) {
+          const f = bars[i], by = by0 + i * 6;
+          ctx.fillStyle = 'rgba(12,18,30,.8)'; ctx.fillRect(bx, by, bw, 4);
+          ctx.fillStyle = COLORS[f].main;
+          ctx.fillRect(bx, by, bw * Math.min(1, p.contest[f] / CONTEST_WIN), 4);
+        }
+      }
     }
     for (const o of g.orbs) {
       const c = COLORS[o.faction];
@@ -865,16 +932,17 @@ export function init(canvas, hooks = {}) {
       winner: g.winner, elapsed: g.elapsed, orbCount: g.orbs.length, selected: g.selected.size,
       flightCount: g.orbs.filter(o => o.mode === 'flight').length,
       planets: g.planets.map(p => ({ id: p.id, level: p.level, skin: p.skin, owner: p.owner,
-        hp: p.hp, maxHp: p.maxHp, r: p.r, garrison: p.garrison.length, rot: p.rot, rotV: p.rotV })),
+        hp: p.hp, maxHp: p.maxHp, r: p.r, garrison: p.garrison.length, rot: p.rot, rotV: p.rotV,
+        exp: p.exp, contest: p.contest ? { ...p.contest } : null })),
     }),
-    // 把指定星球喂满到 L4（走真实 feedOrDock 升级路径，触发 R14 定款）
+    // 把指定星球喂满到 L4（走真实 grantExp 升级路径，触发 R14 定款）
     feedToL4: (index, owner) => {
       const p = g.planets[index];
       if (!p) return null;
       if (owner) p.owner = owner;
       while (p.level < 4) {
         p.hp = p.maxHp; p.exp = EXP_PER_LVL - 1;
-        feedOrDock({ hp: 1, faction: p.owner }, p);
+        grantExp(p);
       }
       draw();
       return { id: p.id, level: p.level, skin: p.skin, owner: p.owner, maxHp: p.maxHp, r: p.r };
@@ -884,7 +952,14 @@ export function init(canvas, hooks = {}) {
       if (!p) return null;
       p.hp = 0.1; if (lastHitBy) p.lastHitBy = lastHitBy;   // 未传时保留攻城产生的 lastHitBy（D-134 FT-111）
       planetFall(p); draw();
-      return { id: p.id, level: p.level, skin: p.skin, owner: p.owner };
+      return { id: p.id, level: p.level, skin: p.skin, owner: p.owner, contest: p.contest };
+    },
+    // R17：走真实血条占领路径（供中立→有主不换肤等确定性场景）
+    claimNeutral: (index, faction) => {
+      const p = g.planets[index];
+      if (!p || p.owner) return null;
+      claimNeutralPlanet(p, faction); draw();
+      return { id: p.id, level: p.level, skin: p.skin, owner: p.owner, contest: p.contest };
     },
     // D-134 / FT-111（PW-07）：构造确定性攻城态，并同步步进 update 验证整数滴血
     attackSetup: (index, specs = [{ faction: 'red', strong: true }], owner) => {
@@ -893,17 +968,20 @@ export function init(canvas, hooks = {}) {
       g.orbs = []; g.selected.clear(); g.winner = null; g.lastDead = [];
       for (const q of g.planets) {
         q.owner = null; q.garrison = []; q.lastHitBy = null; q.hp = q.maxHp;
+        q.contest = { player: 0, red: 0, blue: 0 };
         q.acc = -1000; q.accS = -1000;                       // 屏蔽生产累加器，避免额外体干扰滴血序列
       }
       g.aiT = { red: 999, blue: 999 };                       // 屏蔽 AI 派兵
       p.owner = owner === undefined ? (specs[0]?.faction || 'red') : owner;
+      p.contest = p.owner ? null : { player: 0, red: 0, blue: 0 };
       for (const s of specs) {
         const strong = s.strong !== false;
         const o = {
           id: g.uid++, faction: s.faction || 'red', hp: strong ? STRONG_HP : 1, strong,
           r: strong ? ORB_R.strong : ORB_R.normal,
           speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
-          mode: 'attack', planet: p, ring: 0, angle: g.orbs.length * 0.7, icd: 0, tx: 0, ty: 0,
+          mode: 'attack', planet: p, ring: 0,
+          angle: s.angle !== undefined ? s.angle : g.orbs.length * 0.7, icd: 0, tx: 0, ty: 0,
           drainAcc: s.drainAcc || 0, healAcc: 0,
         };
         o.x = p.x + Math.cos(o.angle) * (p.r + 8);
@@ -925,11 +1003,14 @@ export function init(canvas, hooks = {}) {
       if (!p) return null;
       g.orbs = []; g.selected.clear(); g.winner = null; g.lastDead = [];
       for (const q of g.planets) {
-        q.owner = null; q.garrison = []; q.lastHitBy = null; q.hp = q.maxHp;
+        q.owner = null; q.garrison = []; q.lastHitBy = null;
+        q.level = 1; q.r = LEVEL_R[1]; q.maxHp = MAX_HP; q.hp = MAX_HP; q.exp = 0; q.skin = -1;
+        q.contest = { player: 0, red: 0, blue: 0 };
         q.acc = -1000; q.accS = -1000;
       }
       g.aiT = { red: 999, blue: 999 };
       p.owner = owner === undefined ? (specs[0]?.faction || 'red') : owner;
+      p.contest = p.owner ? null : { player: 0, red: 0, blue: 0 };
       if (planetHp !== undefined) p.hp = Math.min(p.maxHp, planetHp);
       for (let k = 0; k < specs.length; k++) {
         const s = specs[k], strong = s.strong !== false;
@@ -949,8 +1030,9 @@ export function init(canvas, hooks = {}) {
       return debug.attackProbe();
     },
     attackProbe: () => ({
-      planets: g.planets.map(p => ({ hp: p.hp, owner: p.owner, lastHitBy: p.lastHitBy,
+      planets: g.planets.map(p => ({ hp: p.hp, maxHp: p.maxHp, owner: p.owner, lastHitBy: p.lastHitBy,
         x: p.x, y: p.y, r: p.r, rot: p.rot, rotV: p.rotV, acc: p.acc, accS: p.accS,
+        exp: p.exp, level: p.level, contest: p.contest ? { ...p.contest } : null,
         garrison: p.garrison.length })),
       orbs: g.orbs.map(o => ({ id: o.id, faction: o.faction, hp: o.hp, strong: o.strong, r: o.r,
         x: o.x, y: o.y, planetId: o.planet?.id ?? null,
@@ -963,12 +1045,14 @@ export function init(canvas, hooks = {}) {
       for (const p of g.planets) {
         p.owner = null; p.level = 1; p.r = LEVEL_R[1]; p.maxHp = MAX_HP; p.hp = MAX_HP;
         p.exp = 0; p.lastHitBy = null; p.garrison = []; p.acc = 0; p.accS = 0;
+        p.contest = { player: 0, red: 0, blue: 0 };
       }
       g.aiT = { red: 999, blue: 999 };
       for (const q of cfg.planets || []) {
         const p = g.planets[q.id];
         if (!p) continue;
         if (q.owner !== undefined) p.owner = q.owner;
+        p.contest = p.owner ? null : { player: 0, red: 0, blue: 0 };
         if (q.level !== undefined) {
           p.level = q.level; p.r = LEVEL_R[q.level]; p.maxHp = MAX_HP + (q.level - 1) * 50; p.hp = p.maxHp;
         }
@@ -986,10 +1070,11 @@ export function init(canvas, hooks = {}) {
       return debug.prodProbe();
     },
     prodProbe: () => ({
-      caps: { MAX_ORBS, PROD_GARR_CAP, ACC_HOLD_MAX },
+      caps: { MAX_ORBS, ACC_HOLD_MAX, CONTEST_WIN },
       orbCount: g.orbs.length, prodCount: g.prodCount,
       planets: g.planets.map(p => ({ id: p.id, owner: p.owner, level: p.level,
-        acc: p.acc, accS: p.accS, garrison: p.garrison.length })),
+        acc: p.acc, accS: p.accS, garrison: p.garrison.length,
+        rings: p.garrison.map(o => o.ring) })),
     }),
     dropFillerOrbs: (n = 1) => {
       let removed = 0;
@@ -1012,18 +1097,76 @@ export function init(canvas, hooks = {}) {
       draw();
       return take.length;
     },
+    // R17 / FT-121：构造受损星球（验证 feed → heal 切换）
+    hurtPlanet: (index, hp) => {
+      const p = g.planets[index];
+      if (!p) return null;
+      p.hp = Math.max(0, Math.min(p.maxHp, hp));
+      draw();
+      return p.hp;
+    },
+    // R18 / FT-119：网格化互撞与旧 O(n²) 等价性抽样（确定性混合场景逐帧对比）
+    collisionParity: () => {
+      const saved = { orbs: g.orbs, planets: g.planets, aiT: g.aiT, winner: g.winner,
+        prodCount: g.prodCount, lastDead: g.lastDead };
+      const R = sr(20261225);
+      g.orbs = []; g.selected.clear(); g.winner = null;
+      for (const p of g.planets) {
+        p.owner = null; p.garrison = []; p.acc = -1000; p.accS = -1000;
+        p.contest = { player: 0, red: 0, blue: 0 };
+      }
+      g.aiT = { red: 999, blue: 999 };
+      const factions = ['player', 'red', 'blue'];
+      for (let i = 0; i < 120; i++) {
+        g.orbs.push({
+          id: g.uid++, faction: factions[i % 3],
+          x: 300 + (i % 12) * 18 + (R() - 0.5) * 6,
+          y: 300 + Math.floor(i / 12) * 18 + (R() - 0.5) * 6,
+          hp: 5, strong: true, r: ORB_R.strong, speed: 0,
+          mode: 'idle', planet: null, ring: 0, angle: 0, icd: 0,
+          tx: 0, ty: 0, drainAcc: 0, healAcc: 0,
+        });
+      }
+      const snap = g.orbs.map(o => ({ hp: o.hp, icd: o.icd }));
+      const ref = snap.map(s => ({ ...s }));
+      // 旧 O(n²) 参考实现（与网格化判定口径一字不差）
+      for (let i = 0; i < g.orbs.length; i++) {
+        const a = g.orbs[i];
+        for (let j = i + 1; j < g.orbs.length; j++) {
+          const b = g.orbs[j];
+          if (a.faction === b.faction) continue;
+          const dx = a.x - b.x; if (dx > 16 || dx < -16) continue;
+          const dy = a.y - b.y; if (dy > 16 || dy < -16) continue;
+          const rr = a.r + b.r + 2;
+          if (dx * dx + dy * dy <= rr * rr && ref[i].icd <= 0 && ref[j].icd <= 0) {
+            ref[i].hp -= 1; ref[j].hp -= 1; ref[i].icd = ORB_ICD; ref[j].icd = ORB_ICD;
+          }
+        }
+      }
+      update(0.001);                                     // 真实 update 走网格化互撞
+      const got = g.orbs.map(o => ({ hp: o.hp, icd: o.icd }));
+      const parity = got.length === ref.length
+        && got.every((v, i) => v.hp === ref[i].hp && Math.abs(v.icd - ref[i].icd) < 1e-9);
+      const hits = ref.filter((v, i) => v.hp < snap[i].hp).length;
+      g.orbs = saved.orbs; g.planets = saved.planets; g.aiT = saved.aiT;
+      g.winner = saved.winner; g.prodCount = saved.prodCount; g.lastDead = saved.lastDead;
+      g.selected.clear(); draw();
+      return { parity, hits, tested: snap.length };
+    },
     // H-033 / R15（FT-112~114）：确定性 AI 战略场景与决策钩子（屏蔽生产与随机计时）
     aiScenario: (cfg = {}) => {
       g.orbs = []; g.selected.clear(); g.winner = null; g.lastDead = [];
       for (const p of g.planets) {
         p.owner = null; p.level = 1; p.r = LEVEL_R[1]; p.maxHp = MAX_HP; p.hp = MAX_HP;
         p.exp = 0; p.lastHitBy = null; p.garrison = []; p.acc = -1000; p.accS = -1000;
+        p.contest = { player: 0, red: 0, blue: 0 };
       }
       g.aiT = { red: 999, blue: 999 };
       for (const q of cfg.planets || []) {
         const p = g.planets[q.id];
         if (!p) continue;
         if (q.owner !== undefined) p.owner = q.owner;
+        p.contest = p.owner ? null : { player: 0, red: 0, blue: 0 };
         if (q.level !== undefined) {
           p.level = q.level; p.r = LEVEL_R[q.level]; p.maxHp = MAX_HP + (q.level - 1) * 50; p.hp = p.maxHp;
         }

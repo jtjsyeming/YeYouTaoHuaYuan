@@ -100,7 +100,7 @@ test.describe('PW 星球争夺战', () => {
       const D = window.__planetwar;
       const setup = D.prodSetup({
         planets: [{ id: 0, owner: 'red', acc: 3 }, { id: 1, owner: 'player', acc: 3 }, { id: 4, owner: 'blue', acc: 3 }],
-        totalOrbs: 520,
+        totalOrbs: 1000,
       });
       const before = setup.orbCount;
       const dropped = D.dropFillerOrbs(1);
@@ -113,8 +113,28 @@ test.describe('PW 星球争夺战', () => {
       return { orbCount: p.orbCount, prodCount: p.prodCount,
         garrisons: p.planets.map(x => x.garrison) };
     });
-    check('PW-06', ok && r.caps.MAX_ORBS === 520 && r.before === 520 && r.dropped === 519
-      && after.orbCount === 520 && after.prodCount > 0 && errs.length === 0,
+    check('PW-06', ok && r.caps.MAX_ORBS === 1000 && r.before === 1000 && r.dropped === 999
+      && after.orbCount === 1000 && after.prodCount > 0 && errs.length === 0,
       `硬上限=${r.caps.MAX_ORBS} 触顶=${r.before}→消耗1体=${r.dropped}→1.5s恢复=${after.orbCount} 产出=${after.prodCount} 守军=${after.garrisons.join('/')} 错误=${errs.length}`);
+  });
+
+  test('PW-07 中立星球争夺血条在真实页面生效（R17）', async ({ page }) => {
+    const errs = trackErrors(page);
+    await open(page, '/planetwar', 1000);
+    const ok = await ready(page);
+    const before = await page.evaluate(() => {
+      window.__planetwar.attackSetup(4, [
+        { faction: 'player', strong: false, angle: 0 },
+        { faction: 'player', strong: false, angle: 0.7 },
+        { faction: 'player', strong: false, angle: 1.4 },
+      ], null);
+      return window.__planetwar.state().planets[4];
+    });
+    await sleep(1600);
+    const after = await page.evaluate(() => window.__planetwar.state().planets[4]);
+    check('PW-07', ok && before.owner === null && before.contest?.player === 0
+      && after.owner === null && after.contest?.player >= 3
+      && after.hp === after.maxHp && errs.length === 0,
+      `中立星争夺条 player=${before.contest?.player}→${after.contest?.player} owner=${after.owner} hp=${after.hp}/${after.maxHp} 错误=${errs.length}`);
   });
 });
