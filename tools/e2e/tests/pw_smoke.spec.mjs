@@ -91,4 +91,30 @@ test.describe('PW 星球争夺战', () => {
     check('PW-05', ok && moved && errs.length === 0,
       `rot 采样变化=${moved} 首帧=${first[0]?.toFixed(4)} 次帧=${second[0]?.toFixed(4)} 错误=${errs.length}`);
   });
+
+  test('PW-06 触顶后生产恢复与守军采样（D-138）', async ({ page }) => {
+    const errs = trackErrors(page);
+    await open(page, '/planetwar', 1000);
+    const ok = await ready(page);
+    const r = await page.evaluate(() => {
+      const D = window.__planetwar;
+      const setup = D.prodSetup({
+        planets: [{ id: 0, owner: 'red', acc: 3 }, { id: 1, owner: 'player', acc: 3 }, { id: 4, owner: 'blue', acc: 3 }],
+        totalOrbs: 520,
+      });
+      const before = setup.orbCount;
+      const dropped = D.dropFillerOrbs(1);
+      return { caps: setup.caps, before, dropped: dropped.orbCount,
+        garrisonBefore: setup.planets.map(p => p.garrison) };
+    });
+    await sleep(1500);
+    const after = await page.evaluate(() => {
+      const p = window.__planetwar.prodProbe();
+      return { orbCount: p.orbCount, prodCount: p.prodCount,
+        garrisons: p.planets.map(x => x.garrison) };
+    });
+    check('PW-06', ok && r.caps.MAX_ORBS === 520 && r.before === 520 && r.dropped === 519
+      && after.orbCount === 520 && after.prodCount > 0 && errs.length === 0,
+      `硬上限=${r.caps.MAX_ORBS} 触顶=${r.before}→消耗1体=${r.dropped}→1.5s恢复=${after.orbCount} 产出=${after.prodCount} 守军=${after.garrisons.join('/')} 错误=${errs.length}`);
+  });
 });
