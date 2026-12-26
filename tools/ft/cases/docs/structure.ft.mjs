@@ -3,9 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ft, CASES, VIOLATIONS } from '../../runner/index.mjs';
-import { TEST_ROOT, existsTest, existsDoc, readDoc, listTestFiles, gitOut } from '../../runner/static.mjs';
+import { docRootExists, docRootMissing, TEST_ROOT, existsTest, existsDoc, readDoc, listTestFiles, gitOut } from '../../runner/static.mjs';
 
 ft('FT-66', 'docs', '测试目录_按功能域分类_结构与命名合规', async (browser, ctx) => {
+  if (!docRootExists) return docRootMissing();
   // P-065 / C-77：domains **动态取**，不再硬编码 7 个。
   // 旧写法把 7 个域写死在数组里：新增 minesweeper/ lianliankan/ 后仍是 7，
   // "缺一个域"看不出、"多一个空目录"也看不出 —— 计数与目录是同一份事实，不能写成两份。

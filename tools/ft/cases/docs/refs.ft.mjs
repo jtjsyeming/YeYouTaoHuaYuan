@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ft } from '../../runner/index.mjs';
-import { DOC_ROOT, ROOT, readSrc } from '../../runner/static.mjs';
+import { docRootExists, docRootMissing, DOC_ROOT, ROOT, readSrc } from '../../runner/static.mjs';
 
 
 // ═══════════════ 迁移专项：2026-11-08 设计文档迁出工作区 ═══════════════
@@ -14,6 +14,7 @@ import { DOC_ROOT, ROOT, readSrc } from '../../runner/static.mjs';
 // 关注点：可执行资产中的旧路径是否失效、历史报告可读性、站点运行时是否解耦、归档目录可写性。
 
 ft('FT-38', 'docs', '自研 FT 自身的静态文档引用在文档迁出后是否仍可解析', async () => {
+  if (!docRootExists) return docRootMissing();
   const src = readSrc('tools/ft/functiontest.mjs');
   const re = /(?:read|readSrc)\(\s*'((?:jtjsym|tools|Test|README|\.github|1设计文档)[^']*)'\s*\)/g;
   const refs = [...new Set([...src.matchAll(re)].map(m => m[1]))];

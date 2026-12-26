@@ -6,10 +6,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ft } from '../../runner/index.mjs';
-import { DOC_ROOT, listReports } from '../../runner/static.mjs';
+import { docRootExists, docRootMissing, DOC_ROOT, listReports } from '../../runner/static.mjs';
 
 
 ft('FT-40', 'docs', '文档迁出后历史测试报告是否完整可读且总结表规格未损', async () => {
+  if (!docRootExists) return docRootMissing();
   const dirs = ['1代码结构与更新记录', '2过程设计文件', '3测试报告', '9测试用例固定执行历史'];
   const present = dirs.filter(d => fs.existsSync(path.join(DOC_ROOT, d)));
   // 规范 §5 C9：报告路径统一取自 runner/static.mjs，含按月归档子目录（2026-11-08 起）
@@ -40,6 +41,7 @@ ft('FT-40', 'docs', '文档迁出后历史测试报告是否完整可读且总�
 
 
 ft('FT-44', 'docs', '测试报告归档目录可写，且按年月日命名不与历史冲突', async () => {
+  if (!docRootExists) return docRootMissing();
   const dir = path.join(DOC_ROOT, '3测试报告');
   let writable = false, probeOk = false, existing = [];
   try { fs.accessSync(dir, fs.constants.W_OK); writable = true; } catch { /* no access */ }

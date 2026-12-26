@@ -11,9 +11,13 @@
 //
 // `pending` 只对 STATE_GATES 里的 id 合法（runner/report.mjs），FT-78 在白名单内。
 import { ft } from '../../runner/index.mjs';
-import { readDoc, gitOut } from '../../runner/static.mjs';
+import { docRootExists, docRootMissing, readDoc, gitOut } from '../../runner/static.mjs';
 
 ft('FT-78', 'docs', '台账_版本与HEAD_一致且无未提交占位', async (browser, ctx) => {
+  // P-190 / 方案 92 S1：本地文档根缺席期间本闸转 degraded（本地无可校验对象），
+  // 台账一致性由资料库侧人工维护承担；若未来恢复本地镜像（JTJSYM_DOCS 指向同步副本），
+  // 守卫自动让位，本用例恢复日期配对 + HEAD hash + 三段式全量校验。
+  if (!docRootExists) return docRootMissing();
   const status = readDoc('1代码结构与更新记录/夜游桃花源网站技术栈与代码结构现状.md');
   const log = readDoc('1代码结构与更新记录/更新记录.md');
   const head = gitOut('rev-parse', '--short', 'HEAD');

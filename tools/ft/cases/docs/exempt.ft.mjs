@@ -65,8 +65,11 @@ ft('FT-103', 'docs', '豁免活性：空域清单无死项，且「tools/ft 已�
   }
   const trackedCallTotal = trackedCalls.reduce((a, b) => a + b.count, 0);
 
+  // P-191 / 方案 92 S2：calendar 幽灵项删除后清单为空数组（10 个功能域均已非空），
+  // 原来的 `plan.length > 0` 隐含「永远存在空域」的过期假设，与空数组形态冲突；
+  // 双向一致性仍由下面 unexpectedEmpty.length === 0 与 dead/ghost 三项守住。
   const pass =
-    !planError && Array.isArray(plan) && plan.length > 0 &&
+    !planError && Array.isArray(plan) &&
     dead.length === 0 && ghost.length === 0 && weak.length === 0 &&
     unexpectedEmpty.length === 0 &&
     trackedCallTotal === 1;

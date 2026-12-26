@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ft, CASES, DISCOVERED, getBase } from '../../runner/index.mjs';
 import { fresh, open, sleep } from '../../runner/browser.mjs';
-import { existsSrc, existsDoc, readSrc, readDoc, ROOT, TEST_ROOT, DOC_ROOT, gitOut, listTestFiles } from '../../runner/static.mjs';
+import { docRootExists, docRootMissing, existsSrc, existsDoc, readSrc, readDoc, ROOT, TEST_ROOT, DOC_ROOT, gitOut, listTestFiles } from '../../runner/static.mjs';
 
 
 // 第 4/5 版报告的共同基线（2026-11-08 10:38「设计文档移出」）。随提交前进，不改。
@@ -16,6 +16,7 @@ const BASELINE_COMMIT = '03d4eeb';
 
 
 ft('FT-52', 'meta', '本轮台账 / 文档与用户决策的一致性登记', async () => {
+  if (!docRootExists) return docRootMissing();
   const status = readDoc('1代码结构与更新记录/夜游桃花源网站技术栈与代码结构现状.md');
   const log = readDoc('1代码结构与更新记录/更新记录.md');
   const logTop = log.slice(0, 6500);
@@ -79,6 +80,7 @@ ft('FT-53', 'meta', '提交后基线可引用：产品工作区洁净 + HEAD 可
 
 
 ft('FT-54', 'meta', '提交后台账 / 修复文档的状态同步事实登记', async () => {
+  if (!docRootExists) return docRootMissing();
   const log = readDoc('1代码结构与更新记录/更新记录.md');
   const logTop = log.slice(0, 6500);
   const status = readDoc('1代码结构与更新记录/夜游桃花源网站技术栈与代码结构现状.md');
@@ -105,6 +107,7 @@ ft('FT-54', 'meta', '提交后台账 / 修复文档的状态同步事实登记',
 
 
 ft('FT-63', 'meta', '本轮提交粒度与台账同步事实登记', async () => {
+  if (!docRootExists) return docRootMissing();
   const c48 = gitOut('show', '--format=%s', '--name-only', 'efa1845');
   const commits = gitOut('log', '--format=%h %s', 'c414cc4..HEAD').split('\n').filter(Boolean);
   const log = readDoc('1代码结构与更新记录/更新记录.md');

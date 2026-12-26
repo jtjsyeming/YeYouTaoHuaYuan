@@ -15,6 +15,20 @@ export const DOC_ROOT = process.env.JTJSYM_DOCS
   ? path.resolve(process.env.JTJSYM_DOCS)
   : path.resolve(ROOT, '..', '1设计文档', '1夜游桃花源');
 
+/** P-190 / 方案 92 S1：文档根缺席的事实由 runner 统一导出，与报告字段 docRootExists 同口径。 */
+export const docRootExists = fs.existsSync(DOC_ROOT);
+
+/** P-190 / 方案 92 S1：文档根缺席时的统一降级载荷（work/precommit 不计红，ci 计红）。
+ *  守卫只在「根不存在」时短路；根存在（哪怕内容残缺）仍走用例既有全量校验，不掩盖文档内容错误。 */
+export const docRootMissing = () => ({
+  pass: false,
+  kind: 'degraded',
+  degraded: true,
+  reason: 'doc-root-missing',
+  expect: '文档根存在 ⇒ 执行用例既有全量校验；根缺席 ⇒ 显式降级登记（doc-root-missing），work/precommit 不计红、ci 计红',
+  actual: { docRootExists: false, docRoot: DOC_ROOT },
+});
+
 export const readSrc = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 export const readDoc = p => fs.readFileSync(path.join(DOC_ROOT, p), 'utf8');
 export const existsSrc = p => fs.existsSync(path.join(ROOT, p));

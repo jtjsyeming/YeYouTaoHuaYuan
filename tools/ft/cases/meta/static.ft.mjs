@@ -8,10 +8,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ft, CASES, DISCOVERED, getBase } from '../../runner/index.mjs';
 import { fresh, open, sleep } from '../../runner/browser.mjs';
-import { existsSrc, existsDoc, readSrc, readDoc, ROOT, TEST_ROOT, DOC_ROOT, gitOut, listTestFiles } from '../../runner/static.mjs';
+import { docRootExists, docRootMissing, existsSrc, existsDoc, readSrc, readDoc, ROOT, TEST_ROOT, DOC_ROOT, gitOut, listTestFiles } from '../../runner/static.mjs';
 
 
 ft('FT-16', 'meta', '工程静态事实巡检（编码 / 死代码 / 文档一致性 / CI / 已知缺陷）', async () => {
+  if (!docRootExists) return docRootMissing();
   const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
   const css = read('jtjsym/jtjsym/wwwroot/css/site.css');
   const cssBytes = fs.readFileSync(path.join(ROOT, 'jtjsym/jtjsym/wwwroot/css/site.css'));

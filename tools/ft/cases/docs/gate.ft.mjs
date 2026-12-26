@@ -1,9 +1,10 @@
 // C-69 / C-70（跳过清零）+ C-71 / C-72（历史回归闸）+ a092b9a / 7b12b4f（死引用清理）静态自检。
 // 判据来自 2026-11-15/16 门禁实测：默认收集 190（chromium 182 + firefox 8），test:pr 171/171/0/0。
 import { ft } from '../../runner/index.mjs';
-import { readSrc, readDoc, existsSrc } from '../../runner/static.mjs';
+import { docRootExists, docRootMissing, readSrc, readDoc, existsSrc } from '../../runner/static.mjs';
 
 ft('FT-83', 'docs', '门禁跳过清零与死引用清理_静态判据仍在', async () => {
+  if (!docRootExists) return docRootMissing();
   const cfg = readSrc('tools/e2e/playwright.config.mjs');
   const nf = readSrc('tools/e2e/tests/code_nf.spec.mjs');
   const readme = readSrc('README.md');
