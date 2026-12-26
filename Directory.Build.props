@@ -1,0 +1,22 @@
+<Project>
+  <!-- D-136（2026-12-24）：修复 VS Code F5 preLaunchTask 'prep-jtjsym' 报 MSB4062。
+
+       背景：C# Dev Kit 11.x 会通过环境变量 CustomAfterMicrosoftCommonTargets /
+       CustomAfterMicrosoftCommonCrossTargetingTargets 把它自带的
+       Microsoft.NET.ProjectData.targets 注入 VS Code 内发起的每次构建，并强制
+       EnableProjectDataOnBuild=true。该 targets 的任务 DLL（GetProjectDataCachePathTask 等）
+       按 .NET 10 编译，而本机只装 .NET 8 SDK，于是 preLaunchTask 构建直接红：
+       MSB4062 "Could not load ... System.Runtime, Version=10.0.0.0"。
+
+       依据 MSBuild 官方规则（learn.microsoft.com "MSBuild 属性 → 环境属性"）：
+       项目文件中与环境变量同名的属性会覆盖环境变量。这里显式钉死为 false，
+       使 _PrepareProjectDataOnBuild / _WriteProjectData 两个目标条件不成立，
+       正常构建不再加载该任务 DLL。csdevkit 语言服务仍走自己的设计时构建
+       （ProjectDataBuild 显式入口），不受影响。
+
+       副作用评估：纯命令行构建（无 csdevkit 环境变量）时该属性本就未生效，
+       故本文件对 CLI 构建、CI、发布流程零影响。 -->
+  <PropertyGroup>
+    <EnableProjectDataOnBuild>false</EnableProjectDataOnBuild>
+  </PropertyGroup>
+</Project>
