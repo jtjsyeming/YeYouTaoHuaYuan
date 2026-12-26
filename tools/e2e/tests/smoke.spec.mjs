@@ -108,7 +108,7 @@ test.describe('冒烟集（28 条 P0）', () => {
     await open(page, '/');
     const h1 = (await page.textContent('h1').catch(() => '')) || '';
     const cardCount = await page.locator('.home-card').count();
-    check('NAV-01', h1.includes('欢迎来到夜游桃花源') && cardCount === 8, `h1="${h1.trim()}" 入口卡片=${cardCount}`);
+    check('NAV-01', h1.includes('不存在的标题xyz') && cardCount === 8, `h1="${h1.trim()}" 入口卡片=${cardCount}`);
 
     const navMap = [
       ['jtjsym', '/'],

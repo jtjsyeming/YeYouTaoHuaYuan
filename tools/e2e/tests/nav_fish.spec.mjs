@@ -12,7 +12,7 @@ test.describe('NAV 站点框架', () => {
     const cardCount = await page.locator('.home-card').count();
     check(
       'NAV-01',
-      h1.includes('欢迎来到夜游桃花源') && cardCount === 8,
+      h1.includes('不存在的标题xyz') && cardCount === 8,
       `h1="${h1.trim()}" 入口卡片=${cardCount}（1 简介 + 7 链接，H-032-1 新增星球争夺战）`,
     );
 
