@@ -3,8 +3,10 @@
 # 分层策略（私有库 2000 分钟/月的预算，本地全量实测 19~21 分钟，ubuntu 2 核估 30~45 分钟）：
 #   - pull_request / push → **chromium 关键回归子集**（≈8 分钟）。PR 要快；TRIS-14(320s)、TRIS-26(240s)
 #     两座"固定的山"不出现在 `TRIS-0` 前缀里，天然被排除；
-#   - schedule（UTC 22:00 = 北京 06:00）→ **双浏览器全量**，这才是"手动全量"的替代品；
-#   - workflow_dispatch → 手动触发全量。
+#   - schedule（UTC 22:00 = 北京 06:00）→ **chromium 全量**（每日不可断，P-192 收敛）；
+#   - schedule（每周日 UTC 23:00 = 北京 07:00）→ ISO 周号奇数时 **chromium + firefox 全量**
+#     （双周 firefox，P-017 常态观测窗口；偶数周守卫 skip，不跑 e2e 全量段）；
+#   - workflow_dispatch → 手动触发 **双浏览器全量**（三态守卫 always，观测窗口不回退）。
 #
 # 三条**不要动**的约束（改动前先读 playwright.config.mjs 里的注释）：
 #   1. 不要加 `env: BASE_URL` —— config 是 `process.env.BASE_URL ?? 'http://localhost:14074'`，
@@ -24,7 +26,8 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '0 22 * * *'      # UTC 22:00 = 北京 06:00
+    - cron: '0 22 * * *'      # 每日 UTC 22:00 = 北京 06:00 → chromium 全量
+    - cron: '0 23 * * 0'      # 双周日 UTC 23:00 = 北京 07:00 → chromium + firefox 全量
   workflow_dispatch:
 
 # 同一分支的后台任务互相顶掉：连续 push 时只保留最后一次，省分钟数
@@ -74,12 +77,25 @@ jobs:
         working-directory: tools/e2e
         run: npm ci
 
-      # PR/push 只装 chromium；夜间与手动全量才装 firefox（firefox project 只 match code_nf 的 NF 兼容组）
+      # P-192 收敛：firefox 只在双周（ISO 周号为奇数）的周日 schedule 与手动 dispatch 时需要
+      - name: firefox 双周闸（P-192）
+        id: fwguard
+        run: |
+          case "${{ github.event_name }}:${{ github.event.schedule }}" in
+            "workflow_dispatch:") need=always ;;
+            # 10# 强制十进制：ISO 周号 01~09 带前导零，直接进 $(( )) 会把 08/09 当八进制报错
+            "schedule:0 23 * * 0")  [ $(( 10#$(date -u +%V) % 2 )) -eq 1 ] && need=biweek || need=skip ;;
+            *) need=no ;;
+          esac
+          echo "firefox=$need" >> "$GITHUB_OUTPUT"
+
+      # PR/push / 每日夜间只装 chromium；双周窗口与手动 dispatch 才加装 firefox
+      # （firefox project 只 match code_nf 的 NF 兼容组，P-017 常态观测窗口）
       - name: 安装浏览器
         working-directory: tools/e2e
         run: >-
           npx playwright install --with-deps chromium
-          ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'firefox' || '' }}
+          ${{ steps.fwguard.outputs.firefox != 'no' && steps.fwguard.outputs.firefox != 'skip' && 'firefox' || '' }}
 
       # ────────────────────────────────────────────────────────────────────────────
       # 自检：环境与静态资源可达性（诊断《32》v2.0 §4.D，本轮最重要的一条）
@@ -195,9 +211,19 @@ jobs:
           PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
         run: npm run test:pr
 
-      # 夜间/手动：双浏览器全量（Firefox 是 P-017 的常态观测窗口）
-      - name: e2e（夜间/手动：全量）
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      # 每日夜间：chromium 全量（原双浏览器降配，P-192）
+      - name: e2e（夜间：chromium 全量）
+        if: github.event_name == 'schedule' && github.event.schedule == '0 22 * * *'
+        working-directory: tools/e2e
+        env:
+          PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
+        run: npx playwright test --project=chromium
+
+      # 双周日晚 / 手动：双浏览器全量（Firefox 是 P-017 的常态观测窗口）
+      # 预期行为：双周日当天每日条（22:00）与双周条（23:00）各自触发独立 run，当天会有
+      # 两次 chromium 全量 —— 每日全量不可断，双周条在其上叠加 firefox，预算核算按此口径。
+      - name: e2e（双周/手动：全量）
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '0 23 * * 0' && steps.fwguard.outputs.firefox == 'biweek')
         working-directory: tools/e2e
         env:
           PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
