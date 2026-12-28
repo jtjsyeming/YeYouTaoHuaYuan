@@ -1,7 +1,7 @@
 // CODE — 编程挑战；NF — 非功能（兼容/移动端/性能/并发/控制台）
 // 迁移自 code_nf.mjs。NF-01 只在 firefox 项目中执行（见 playwright.config.mjs 的 testMatch）。
 import { test, expect } from '@playwright/test';
-import { FRAMEWORK_NOISE, check, fishCount, note, open, sleep, trackErrors, viewportMetrics } from './helpers.mjs';
+import { FRAMEWORK_NOISE, check, fishCount, gotoWithRetry, note, open, sleep, trackErrors, viewportMetrics } from './helpers.mjs';
 
 test.describe('CODE 编程挑战', () => {
   test('CODE-01~CODE-03 标题、纯文本题面与换行', async ({ page }) => {
@@ -212,6 +212,33 @@ test.describe('NF 非功能', () => {
       bad.length
         ? `溢出：${bad.map(([k, v]) => `${k}(${v.scrollW}>${v.clientW})`).join('，')}`
         : `全部无溢出（${Object.entries(overflow).map(([k, v]) => `${k}:${v.scrollW}/${v.clientW}`).join(' ')}）`,
+    );
+  });
+
+  // P-194：NF-02b 只采样沉降后口径，放过 fluent-option 未升级的 1.2s 首帧瞬态溢出。
+  // NF-02c 在 gotoWithRetry 后立即（不等待 settle）连采 5 次，首帧即无溢出才算过。
+  test('NF-02c /loveTime 首帧无横向溢出（375px/320px，P-194）', async ({ browser }) => {
+    const bad = [];
+    const samples = [];
+    for (const vp of [{ width: 375, height: 812 }, { width: 320, height: 568 }]) {
+      const mctx = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true });
+      const mp = await mctx.newPage();
+      await gotoWithRetry(mp, '/loveTime');
+      for (let i = 0; i < 5; i++) {
+        const m = await mp.evaluate(() => ({
+          scrollW: document.documentElement.scrollWidth,
+          clientW: document.documentElement.clientWidth,
+        }));
+        samples.push(`${vp.width}px#${i}:${m.scrollW}/${m.clientW}`);
+        if (m.scrollW > m.clientW + 1) bad.push(`${vp.width}px#${i}(${m.scrollW}>${m.clientW})`);
+        if (i < 4) await sleep(250);
+      }
+      await mctx.close();
+    }
+    check(
+      'NF-02c',
+      bad.length === 0,
+      bad.length ? `首帧溢出：${bad.join('，')}` : `首帧 5 次采样均无溢出（${samples.join(' ')}）`,
     );
   });
 

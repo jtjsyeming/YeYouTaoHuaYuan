@@ -709,6 +709,13 @@
         --neutral-foreground-hint: #7c8db0;
     }
 
+    /* P-194：fluent-option 未升级（:not(:defined)）时 inline 平铺年份文本，
+       375px 首帧把 scrollWidth 顶到 2784，约 1.2s 收敛。升级前隐藏即可：
+       :defined 后 FAST 组件接管，此规则自动失效，弹出列表不受影响。
+       选 display:none 而非 block 排布，让未升级期表现为"选择框暂空"而不是 37 行年份竖排。 */
+    .lt-stage fluent-option:not(:defined) { display: none; }
+    .lt-stage fluent-select:not(:defined) { display: block; max-width: 100%; }
+
     .lt-stage fluent-select::part(control) {
         background: rgba(13, 20, 38, .85);
         border: 1px solid rgba(56, 189, 248, .3);
