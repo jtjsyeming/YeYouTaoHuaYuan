@@ -29,6 +29,24 @@ const filled = st => st.cells.filter(c => c !== EMPTY_COLOR).length;
 const readSession = page => page.evaluate(k => sessionStorage.getItem(k), SK);
 const storedBest = page => page.evaluate(k => localStorage.getItem(k), BK);
 
+/** 等分数稳定：连续两次读数相等且静默 ≥ quietMs 才认终值。
+ *  背景：软降松手（pointerup）与最后一拍渲染各要一次 SignalR 往返，
+ *  弱机权威终值比 DOM 瞬时值多 1~2 拍（P-195 / 《106》）。
+ *  静默 400ms > 2×(松手往返 + 渲染往返 + 一拍 50ms)，覆盖弱机余量；
+ *  timeoutMs=5000 兜底（超时返回最后读数，行为与现状一致不再恶化）。
+ *  重力（DropPiece）不加分成滴，只走锁定分支，故"稳定"即"冻结"。 */
+async function waitForScoreStable(page, quietMs = 400, timeoutMs = 5000) {
+  let last = Number((await readTetris(page)).score);
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    await sleep(quietMs);
+    const cur = Number((await readTetris(page)).score);
+    if (cur === last) return cur;
+    last = cur;
+  }
+  return last;
+}
+
 /** 站内切页往返（客户端路由：组件 Dispose → 新 circuit 回来。这是 D-24 的主场景） */
 async function leaveAndReturn(page, settle = 500) {
   await page.locator('nav a.fluent-nav-link', { hasText: 'jtjsym' }).first().click();
@@ -273,8 +291,7 @@ test.describe('D24 俄罗斯方块对局会话保持', () => {
   test('D24-7 软降攒分且一块未锁 → 切页：最高分不丢（D-25）', async ({ page }) => {
     await open(page, '/tetris', 1500);
     await holdSoftDrop(page, 500);    // 只攒分：10 拍左右，方块还在半空 ⇒ 没有任何锁定点落盘
-    const mid = await readTetris(page);
-    const s = Number(mid.score);
+    const s = await waitForScoreStable(page);   // P-195：松手往返后权威终值 = 稳定后的 DOM 值
     const ls0 = await storedBest(page);
     check(
       'D24-7-前置',
