@@ -3,6 +3,7 @@
 // D-137 / R16（《88》，C-145）：攻城改接触驻停（派兵落点为表面接触点，不再环绕重算），全等级星球自转（光照层不随转）。
 // D-138 / D-139（《90》，C-146）：生产韧性（软/硬上限两级 + acc 不空耗），回血改接触驻停每秒 1 滴（heal 态）。
 // R17 / R18 / D-140 / D-141（《91》，C-147）：中立争夺血条制、无限生产与轨道环外扩（互撞网格化）、AI 解冻、喂经验驻停逐秒连续化。
+// D-142（《101》，C-154）：驻停轨道环动态重排（ring/slot 恒按 garrison 下标推导，缩减自动回收、dock 槽位角归位、半径滑动收敛）。
 // 纯客户端实时模拟：60fps swarm + Canvas 渲染 + Pointer 交互，不新增服务端服务、v1 无持久化。
 // 生命周期对齐 gamekeyboard.js（register/unregister）与 D-46 教训：切页暂停 rAF、dispose 彻底解绑。
 
@@ -321,17 +322,30 @@ export function init(canvas, hooks = {}) {
       r: strong ? ORB_R.strong : ORB_R.normal,
       speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
       mode: 'garrison', planet: p, ring, angle: a, icd: 0, tx: 0, ty: 0,
+      orbitR,                                // D-142：平滑半径收敛的当前值（新体首帧即目标半径）
       drainAcc: 0,                           // R5 / D-134：攻城离散滴血累加器（攒满 1s 扣整 1 滴）
       healAcc: 0,                            // D-139 / D-141：回血/喂经验驻停离散累加器（攒满 1s 体 -1）
     };
     p.garrison.push(o); g.orbs.push(o);
+    reSlotGarrison(p);                       // D-142：入环重排（①/8）
   }
 
   function dock(o, p) {
     o.mode = 'garrison'; o.planet = p;
     o.ring = Math.floor(p.garrison.length / 10);           // R18：去掉 min 封顶，逐环外扩
     o.angle = Math.atan2(o.y - p.y, o.x - p.x);
+    o.orbitR = Math.hypot(o.x - p.x, o.y - p.y);           // D-142：从接触点半径平滑滑入轨道半径
     p.garrison.push(o);
+    reSlotGarrison(p);                       // D-142：入环重排（②/8）
+  }
+
+  // D-142：驻停环动态重排 —— ring/slot 恒按当前 garrison 下标推导，第一环满 10 才出现第二环
+  function reSlotGarrison(p) {
+    for (let i = 0; i < p.garrison.length; i++) {
+      const o = p.garrison[i];
+      o.ring = Math.floor(i / 10);
+      o.slotA = (i % 10) / 10 * Math.PI * 2 + o.ring * Math.PI / 5;  // 均分槽位角，逐环错相 36°（沿用 R18 规则）
+    }
   }
 
   // R13/R14 经验 +1 与升级判定（D-141：feed 驻停态与调试入口共用；满 50 升级、+50 血上限回满、L4 定款）
@@ -369,7 +383,10 @@ export function init(canvas, hooks = {}) {
   function sendSelected(tx, ty, targetPlanet) {
     for (const o of g.selected) {
       if (o.hp <= 0) continue;
-      if (o.mode === 'garrison' && o.planet) o.planet.garrison = o.planet.garrison.filter(x => x !== o);
+      if (o.mode === 'garrison' && o.planet) {
+        o.planet.garrison = o.planet.garrison.filter(x => x !== o);
+        reSlotGarrison(o.planet);            // D-142：派兵缩减重排（③/8）
+      }
       const cp = (targetPlanet && (targetPlanet.owner !== o.faction
         || targetPlanet.hp < targetPlanet.maxHp || targetPlanet.level < 4))
         ? contactPoint(targetPlanet, o.x, o.y, o) : null;   // D-139 / D-141：受损或可喂经验的友方星球同样直达表面接触点
@@ -471,6 +488,7 @@ export function init(canvas, hooks = {}) {
     const n = Math.min(surplus, Math.max(needCount, 4));
     const send = q.garrison.slice(0, n);
     q.garrison = q.garrison.slice(n);
+    reSlotGarrison(q);                        // D-142：AI 修血/回援缩减重排（④/8）
     for (const o of send) {
       const cp = contactPoint(p, o.x, o.y, o);          // D-139：直达表面不再穿体
       launchOrb(o, cp.x, cp.y);
@@ -522,6 +540,7 @@ export function init(canvas, hooks = {}) {
         if (n > 0) {
           const send = p.garrison.slice(0, n);
           p.garrison = p.garrison.slice(n);
+          reSlotGarrison(p);                  // D-142：AI 升级储备缩减重排（⑤/8）
           for (const o of send) launchOrb(o, p.x, p.y);
           continue;
         }
@@ -536,6 +555,7 @@ export function init(canvas, hooks = {}) {
         p.garrison.length - AI_DEFENSE_HOLD);
       const send = p.garrison.slice(0, n);
       p.garrison = p.garrison.slice(n);
+      reSlotGarrison(p);                      // D-142：AI 进攻派兵缩减重排（⑥/8）
       for (const o of send) {
         const cp = contactPoint(q, o.x, o.y, o);   // D-137：AI 出兵同样直指表面接触点
         launchOrb(o, cp.x, cp.y);
@@ -572,10 +592,19 @@ export function init(canvas, hooks = {}) {
     for (const o of g.orbs) {
       if (o.icd > 0) o.icd -= dt;
       if (o.mode === 'garrison') {
-        const p = o.planet, orbitR = p.r + 8 + o.ring * 9;
-        o.angle += (o.speed / orbitR) * dt * (o.ring % 2 ? -1 : 1);
-        o.x = p.x + Math.cos(o.angle) * orbitR;
-        o.y = p.y + Math.sin(o.angle) * orbitR;
+        const p = o.planet;
+        const targetR = p.r + 8 + o.ring * 9;
+        // D-142：半径滑动收敛（现状 ring 变化时每帧用 o.ring 现算 orbitR，本就瞬跳 9px，顺手改为滑动）
+        o.orbitR = o.orbitR === undefined ? targetR
+                 : o.orbitR + (targetR - o.orbitR) * Math.min(1, 6 * dt);
+        const w = (o.speed / o.orbitR) * dt * (o.ring % 2 ? -1 : 1);   // ω=v/r 自转不变（环绕速度=移动速度口径不破坏）
+        o.angle += w;
+        o.slotA += w;                                                   // 槽位随本体同速漂移：归位力只消除初始角差，不停转
+        let dA = o.slotA - o.angle;
+        dA = Math.atan2(Math.sin(dA), Math.cos(dA));                    // 最短角差
+        o.angle += dA * Math.min(1, 1.5 * dt);                          // D-142：dock 扎堆 ~1-2s 内温和摊匀
+        o.x = p.x + Math.cos(o.angle) * o.orbitR;
+        o.y = p.y + Math.sin(o.angle) * o.orbitR;
       } else if (o.mode === 'flight') {
         const dx = o.tx - o.x, dy = o.ty - o.y, d = Math.hypot(dx, dy);
         if (d <= o.speed * dt || d < 2) { o.x = o.tx; o.y = o.ty; resolveArrival(o); }
@@ -657,7 +686,10 @@ export function init(canvas, hooks = {}) {
       const deadSet = new Set(dead);
       g.lastDead = dead.map(o => ({ id: o.id, hp: o.hp, faction: o.faction }));
       g.orbs = g.orbs.filter(o => o.hp > 0);
-      for (const p of g.planets) p.garrison = p.garrison.filter(o => !deadSet.has(o));
+      for (const p of g.planets) {
+        p.garrison = p.garrison.filter(o => !deadSet.has(o));
+        reSlotGarrison(p);                    // D-142：阵亡缩减重排（⑦/8）
+      }
       for (const o of dead) g.selected.delete(o);
       for (const o of dead) {
         const p = o.planet;
@@ -1092,6 +1124,7 @@ export function init(canvas, hooks = {}) {
       const dead = new Set(take);
       for (const o of take) o.hp = 0;
       p.garrison = p.garrison.filter(o => !dead.has(o));
+      reSlotGarrison(p);                      // D-142：调试阵亡缩减重排（⑧/8）
       g.orbs = g.orbs.filter(o => !dead.has(o));
       g.lastDead = [...dead].map(o => ({ id: o.id, hp: o.hp, faction: o.faction }));
       draw();

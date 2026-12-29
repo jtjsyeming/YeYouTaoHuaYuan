@@ -833,3 +833,50 @@ ft('FT-121', 'planetwar', 'PW-17 喂经验连续化：驻停逐秒 1 滴、燃�
     };
   } finally { await bc.close(); }
 });
+
+// D-142 / 《101》S3：驻停环动态重排不变量（PW-18 / FT-122）
+ft('FT-122', 'planetwar', 'PW-18 驻停环动态重排不变量：缩减后 rings[i]==floor(i/10)、第一环未满无第二环（D-142）', async (browser, ctx) => {
+  const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
+  const staticOk = src.includes('function reSlotGarrison(p)')
+    && (src.match(/reSlotGarrison\(/g) || []).length === 9    // 1 处定义 + 8 处成员变更点
+    && src.includes('o.orbitR = Math.hypot(o.x - p.x, o.y - p.y)')
+    && src.includes('o.slotA += w;');
+  const { ctx: bc, page, errs } = await fresh(browser);
+  try {
+    await open(page, ctx.base + '/planetwar', 900);
+    const ready = await waitReady(page);
+    const inv = rings => rings.every((r, i) => r === Math.floor(i / 10));
+    // ① 基线 15 体：环0×10 + 环1×5（acc=-1000 冻结生产，避免实时等待引入新体）
+    await page.evaluate(() => __planetwar.prodSetup({
+      planets: [{ id: 1, owner: 'player', garrison: 15, acc: -1000 }],
+    }));
+    const base = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
+    const baseOk = base.length === 15 && inv(base) && Math.max(...base) === 1;
+    // ② 核心：kill 8 剩 7 体，修复前外圈残兵保持 ring=1，修复后全 0
+    const killed = await page.evaluate(() => __planetwar.killGarrison(1, 8));
+    await new Promise(r => setTimeout(r, 300));
+    const after = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
+    const coreOk = killed === 8 && after.length === 7 && after.every(r => r === 0) && inv(after);
+    // ③ 三层环 25 → kill 3 剩 22：环0×10 + 环1×10 + 环2×2
+    await page.evaluate(() => __planetwar.prodSetup({
+      planets: [{ id: 1, owner: 'player', garrison: 25, acc: -1000 }],
+    }));
+    const killed2 = await page.evaluate(() => __planetwar.killGarrison(1, 3));
+    const three = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
+    const threeOk = killed2 === 3 && three.length === 22 && inv(three) && Math.max(...three) === 2
+      && three.slice(20).every(r => r === 2);
+    // ④ 稳定性：间隔 250ms 连采 3 次，重排生效且稳定
+    const samples = [];
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) await new Promise(r => setTimeout(r, 250));
+      samples.push(await page.evaluate(() => __planetwar.prodProbe().planets[1].rings));
+    }
+    const stableOk = samples.every(r => r.length === 22 && inv(r) && Math.max(...r) === 2);
+    return {
+      pass: staticOk && ready.ok && baseOk && coreOk && threeOk && stableOk && errs.length === 0,
+      expect: '8 处重排调用 + orbitR 两处初始化齐备；15 体基线 0×10+1×5；kill 8 剩 7 体 ring 全 0；25→22 体 0×10+1×10+2×2；250ms 连采 3 次不变量稳定成立',
+      actual: { ready: ready.ok, staticOk, baseOk, coreOk, threeOk, stableOk,
+        killed, killed2, base, after, three, samples, errors: errs.slice(0, 4) },
+    };
+  } finally { await bc.close(); }
+});
