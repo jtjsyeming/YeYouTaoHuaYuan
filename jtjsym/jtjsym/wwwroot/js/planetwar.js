@@ -4,6 +4,7 @@
 // D-138 / D-139（《90》，C-146）：生产韧性（软/硬上限两级 + acc 不空耗），回血改接触驻停每秒 1 滴（heal 态）。
 // R17 / R18 / D-140 / D-141（《91》，C-147）：中立争夺血条制、无限生产与轨道环外扩（互撞网格化）、AI 解冻、喂经验驻停逐秒连续化。
 // D-142（《101》，C-154）：驻停轨道环动态重排（ring/slot 恒按 garrison 下标推导，缩减自动回收、dock 槽位角归位、半径滑动收敛）。
+// D-143（《103》，C-155）：驻停环周长容量化（RING_OFFSET=10 / RING_GAP=12 / ORB_STEP=13，第一环视觉铺满后外扩、环距清晰可分）。
 // 纯客户端实时模拟：60fps swarm + Canvas 渲染 + Pointer 交互，不新增服务端服务、v1 无持久化。
 // 生命周期对齐 gamekeyboard.js（register/unregister）与 D-46 教训：切页暂停 rAF、dispose 彻底解绑。
 
@@ -29,6 +30,13 @@ const AI_REINFORCE_MIN   = 10;    // R15-2 援军出发星球的守军盈余线
 const AI_UPGRADE_RESERVE = 52;    // R15-3 升级储备线（≥EXP_PER_LVL+2）
 const AI_ATTACK_MARGIN   = 1.4;   // R15-4 进攻玩家所需攻防比
 const ROT_SPEED          = 0.15;  // R16 星球自转角速度（rad/s，约 42s/周，奇偶方向交替）
+const RING_OFFSET  = 10;   // D-143：第一环离星面距离（原 8；体与血环留出净空）
+const RING_GAP     = 12;   // D-143：相邻环间距（原 9；> normal 直径 8，两环肉眼可分）
+const ORB_STEP     = 13;   // D-143：环上体心步距 = normal 直径 8 + 净间隙 5
+
+// D-143：第 ring 环半径与容量（按周长动态计算，星球越大装得越多）
+function ringR(p, ring)   { return p.r + RING_OFFSET + ring * RING_GAP; }
+function ringCap(p, ring) { return Math.max(1, Math.floor(Math.PI * 2 * ringR(p, ring) / ORB_STEP)); }
 
 const COLORS = {
   player:  { main: '#4ade80', glow: 'rgba(74,222,128,.5)',  dark: '#0b331e' },
@@ -309,42 +317,46 @@ export function init(canvas, hooks = {}) {
     updateHud();
   }
 
-  // R18 轨道环外扩：每环 10 体，环内均分角度、逐环错相 36°（π/5），内圈占满自动外扩
+  // D-143：驻停环周长容量化，新体初值先置 0，push 后按 reSlotGarrison 结果定位
   function spawnOrb(p, strong) {
     if (g.orbs.length >= MAX_ORBS) return;
-    const idx = p.garrison.length, ring = Math.floor(idx / 10);
-    const a = (idx % 10) / 10 * Math.PI * 2 + ring * Math.PI / 5;
-    const orbitR = p.r + 8 + ring * 9;
     const o = {
       id: g.uid++, faction: p.owner,
-      x: p.x + Math.cos(a) * orbitR, y: p.y + Math.sin(a) * orbitR,
+      x: 0, y: 0,
       hp: strong ? STRONG_HP : 1, strong: !!strong,
       r: strong ? ORB_R.strong : ORB_R.normal,
       speed: strong ? ORB_SPEED.strong : ORB_SPEED.normal,
-      mode: 'garrison', planet: p, ring, angle: a, icd: 0, tx: 0, ty: 0,
-      orbitR,                                // D-142：平滑半径收敛的当前值（新体首帧即目标半径）
+      mode: 'garrison', planet: p, ring: 0, angle: 0, slotA: 0, icd: 0, tx: 0, ty: 0,
+      orbitR: 0,                             // D-142：平滑半径收敛的当前值（新体首帧即目标半径）
       drainAcc: 0,                           // R5 / D-134：攻城离散滴血累加器（攒满 1s 扣整 1 滴）
       healAcc: 0,                            // D-139 / D-141：回血/喂经验驻停离散累加器（攒满 1s 体 -1）
     };
     p.garrison.push(o); g.orbs.push(o);
     reSlotGarrison(p);                       // D-142：入环重排（①/8）
+    const a = o.slotA;
+    o.angle = a;
+    o.orbitR = ringR(p, o.ring);
+    o.x = p.x + Math.cos(a) * o.orbitR; o.y = p.y + Math.sin(a) * o.orbitR;
   }
 
   function dock(o, p) {
     o.mode = 'garrison'; o.planet = p;
-    o.ring = Math.floor(p.garrison.length / 10);           // R18：去掉 min 封顶，逐环外扩
     o.angle = Math.atan2(o.y - p.y, o.x - p.x);
     o.orbitR = Math.hypot(o.x - p.x, o.y - p.y);           // D-142：从接触点半径平滑滑入轨道半径
     p.garrison.push(o);
     reSlotGarrison(p);                       // D-142：入环重排（②/8）
   }
 
-  // D-142：驻停环动态重排 —— ring/slot 恒按当前 garrison 下标推导，第一环满 10 才出现第二环
+  // D-143：驻停环容量化重排 —— 按每环周长容量依次填满后外扩（替代 R18 固定每环 10 体）
   function reSlotGarrison(p) {
-    for (let i = 0; i < p.garrison.length; i++) {
-      const o = p.garrison[i];
-      o.ring = Math.floor(i / 10);
-      o.slotA = (i % 10) / 10 * Math.PI * 2 + o.ring * Math.PI / 5;  // 均分槽位角，逐环错相 36°（沿用 R18 规则）
+    let i = 0;
+    for (let ring = 0; i < p.garrison.length; ring++) {
+      const cap = ringCap(p, ring), base = ring * Math.PI / cap;   // 逐环错相半槽
+      for (let s = 0; s < cap && i < p.garrison.length; s++, i++) {
+        const o = p.garrison[i];
+        o.ring = ring;
+        o.slotA = s / cap * Math.PI * 2 + base;
+      }
     }
   }
 
@@ -593,7 +605,7 @@ export function init(canvas, hooks = {}) {
       if (o.icd > 0) o.icd -= dt;
       if (o.mode === 'garrison') {
         const p = o.planet;
-        const targetR = p.r + 8 + o.ring * 9;
+        const targetR = p.r + RING_OFFSET + o.ring * RING_GAP;
         // D-142：半径滑动收敛（现状 ring 变化时每帧用 o.ring 现算 orbitR，本就瞬跳 9px，顺手改为滑动）
         o.orbitR = o.orbitR === undefined ? targetR
                  : o.orbitR + (targetR - o.orbitR) * Math.min(1, 6 * dt);

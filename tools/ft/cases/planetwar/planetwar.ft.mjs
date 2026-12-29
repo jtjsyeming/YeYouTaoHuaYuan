@@ -646,10 +646,10 @@ ft('FT-118', 'planetwar', 'PW-14 持续回血：接触驻停逐秒 1 滴、回�
   } finally { await bc.close(); }
 });
 
-ft('FT-119', 'planetwar', 'PW-15 无限生产与环外扩 + AI 解冻 + 互撞网格等价（R18 / D-140）', async (browser, ctx) => {
+ft('FT-119', 'planetwar', 'PW-15 无限生产与环外扩 + AI 解冻 + 互撞网格等价（R18 / D-140 / D-143）', async (browser, ctx) => {
   const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
   const staticOk = /const MAX_ORBS\s*=\s*1000\b/.test(src) && !src.includes('PROD_GARR_CAP')
-    && src.includes('o.ring = Math.floor(p.garrison.length / 10)')
+    && src.includes('function ringCap(p, ring)')
     && src.includes('const CELL = 24, buckets = new Map()');
   const { ctx: bc, page, errs } = await fresh(browser);
   try {
@@ -657,14 +657,23 @@ ft('FT-119', 'planetwar', 'PW-15 无限生产与环外扩 + AI 解冻 + 互撞�
     const ready = await waitReady(page);
     const r = await page.evaluate(() => {
       const D = window.__planetwar, DT = 0.05;
-      // ① 守军 120：ring 0~11 各 10 个、无封顶重叠，继续生产外扩到 ring 12
+      // D-143：页面端复刻 L1 周长容量 [15,21,27,32,38]（r=22, RING_OFFSET=10, RING_GAP=12, ORB_STEP=13）
+      const caps = [];
+      for (let ring = 0; ring < 6; ring++) caps.push(Math.floor(Math.PI * 2 * (22 + 10 + ring * 12) / 13));
+      const expected = n => {
+        const out = [];
+        for (let ring = 0; out.length < n; ring++)
+          for (let s = 0; s < caps[ring] && out.length < n; s++) out.push(ring);
+        return out;
+      };
+      // ① 守军 120：容量前缀 0×15+1×21+2×27+3×32+4×25，继续生产外扩到 ring4 计 26
       const c0 = D.prodSetup({ planets: [{ id: 0, owner: 'red', garrison: 120 }] });
       const rings0 = c0.planets[0].rings;
-      const counts = Array(12).fill(0);
-      for (const r of rings0) if (r < 12) counts[r]++;
+      const e0 = expected(120);
       D.step(DT, 20);
       const after = D.prodProbe();
       const rings1 = after.planets[0].rings;
+      const e1 = expected(121);
       // ② AI 解冻：守军越过 52 后 L2 喂经验升级与 L3 进攻波均恢复
       D.aiScenario({ planets: [{ id: 0, owner: 'red', garrison: 60 }] });
       const up0 = D.aiStepNow('red');
@@ -676,18 +685,22 @@ ft('FT-119', 'planetwar', 'PW-15 无限生产与环外扩 + AI 解冻 + 互撞�
       const attackFlights = atk.flights.filter(f => f.faction === 'red').length;
       // ③ 网格化互撞与旧 O(n²) 等价性抽样
       const parity = D.collisionParity();
-      return { rings0Min: Math.min(...rings0), rings0Max: Math.max(...rings0),
-        perRingOk: counts.every(n => n === 10), garrisonAfter: after.planets[0].garrison,
-        rings1Max: Math.max(...rings1), upFlights, upgraded, attackFlights, parity };
+      return { caps, rings0Min: Math.min(...rings0), rings0Max: Math.max(...rings0),
+        perRingOk: rings0.every((r, i) => r === e0[i]), ring4Count0: rings0.filter(r => r === 4).length,
+        garrisonAfter: after.planets[0].garrison,
+        rings1Max: Math.max(...rings1), afterOk: rings1.every((r, i) => r === e1[i]),
+        ring4Count1: rings1.filter(r => r === 4).length,
+        upFlights, upgraded, attackFlights, parity };
     });
-    const ringOk = r.rings0Min === 0 && r.rings0Max === 11 && r.perRingOk
-      && r.garrisonAfter === 121 && r.rings1Max === 12;
+    const ringOk = r.caps.slice(0, 5).join(',') === '15,21,27,32,38'
+      && r.rings0Min === 0 && r.rings0Max === 4 && r.perRingOk && r.ring4Count0 === 25
+      && r.garrisonAfter === 121 && r.rings1Max === 4 && r.afterOk && r.ring4Count1 === 26;
     const aiUnfrozen = r.upFlights >= 50 && r.upgraded.level >= 2
       && r.upgraded.maxHp >= 100 && r.attackFlights >= 4;
     const parityOk = r.parity.parity && r.parity.hits > 0 && r.parity.tested === 120;
     return {
       pass: staticOk && ready.ok && ringOk && aiUnfrozen && parityOk && errs.length === 0,
-      expect: '120 体 ring 0~11 各 10 个、1s 后产出第 121 体落 ring 12；AI 守军 60 越过 52 后 L2 喂经验真实升级、L3 产生进攻波；网格化互撞与旧 O(n²) 120 体混合场景逐帧一致',
+      expect: 'L1 容量 [15,21,27,32,38]；120 体 → 0×15+1×21+2×27+3×32+4×25（max ring 4），1s 后第 121 体落 ring4 计 26；AI 守军 60 越过 52 后 L2 喂经验真实升级、L3 产生进攻波；网格化互撞与旧 O(n²) 120 体混合场景逐帧一致',
       actual: { ready: ready.ok, staticOk, ringOk, aiUnfrozen, parityOk, ...r, errors: errs.slice(0, 4) },
     };
   } finally { await bc.close(); }
@@ -834,49 +847,71 @@ ft('FT-121', 'planetwar', 'PW-17 喂经验连续化：驻停逐秒 1 滴、燃�
   } finally { await bc.close(); }
 });
 
-// D-142 / 《101》S3：驻停环动态重排不变量（PW-18 / FT-122）
-ft('FT-122', 'planetwar', 'PW-18 驻停环动态重排不变量：缩减后 rings[i]==floor(i/10)、第一环未满无第二环（D-142）', async (browser, ctx) => {
+// D-142 / 《101》S3 + D-143 / 《103》S4：驻停环容量前缀重排不变量（PW-18 / FT-122）
+ft('FT-122', 'planetwar', 'PW-18 驻停环容量前缀不变量：第一环视觉铺满后外扩、缩减回收（D-142 / D-143）', async (browser, ctx) => {
   const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
   const staticOk = src.includes('function reSlotGarrison(p)')
     && (src.match(/reSlotGarrison\(/g) || []).length === 9    // 1 处定义 + 8 处成员变更点
     && src.includes('o.orbitR = Math.hypot(o.x - p.x, o.y - p.y)')
-    && src.includes('o.slotA += w;');
+    && src.includes('o.slotA += w;')
+    && /\bRING_OFFSET\s*=\s*10\b/.test(src) && /\bRING_GAP\s*=\s*12\b/.test(src)
+    && /\bORB_STEP\s*=\s*13\b/.test(src) && src.includes('function ringCap(p, ring)');
   const { ctx: bc, page, errs } = await fresh(browser);
   try {
     await open(page, ctx.base + '/planetwar', 900);
     const ready = await waitReady(page);
-    const inv = rings => rings.every((r, i) => r === Math.floor(i / 10));
-    // ① 基线 15 体：环0×10 + 环1×5（acc=-1000 冻结生产，避免实时等待引入新体）
+    // 页面端复刻 L1(r22) caps [15,21,27] 与 L4(r43) caps [25,31]：按容量前缀展开期望环序
+    const expect = await page.evaluate(() => {
+      const expectedRings = (n, r) => {
+        const out = [];
+        for (let ring = 0; out.length < n; ring++) {
+          const cap = Math.floor(Math.PI * 2 * (r + 10 + ring * 12) / 13);
+          for (let s = 0; s < cap && out.length < n; s++) out.push(ring);
+        }
+        return out;
+      };
+      return { e15: expectedRings(15, 22), e7: expectedRings(7, 22),
+        e25: expectedRings(25, 22), e22: expectedRings(22, 22), eL4: expectedRings(26, 43) };
+    });
+    const same = (a, b) => a.length === b.length && a.every((r, i) => r === b[i]);
+    // ① 基线 15 体：L1 首环容量 15，全 ring0（视觉铺满，acc=-1000 冻结生产）
     await page.evaluate(() => __planetwar.prodSetup({
       planets: [{ id: 1, owner: 'player', garrison: 15, acc: -1000 }],
     }));
     const base = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
-    const baseOk = base.length === 15 && inv(base) && Math.max(...base) === 1;
+    const baseOk = same(base, expect.e15) && Math.max(...base) === 0 && expect.e15.join(',') === Array(15).fill(0).join(',');
     // ② 核心：kill 8 剩 7 体，修复前外圈残兵保持 ring=1，修复后全 0
     const killed = await page.evaluate(() => __planetwar.killGarrison(1, 8));
     await new Promise(r => setTimeout(r, 300));
     const after = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
-    const coreOk = killed === 8 && after.length === 7 && after.every(r => r === 0) && inv(after);
-    // ③ 三层环 25 → kill 3 剩 22：环0×10 + 环1×10 + 环2×2
+    const coreOk = killed === 8 && same(after, expect.e7) && after.every(r => r === 0);
+    // ③ 25 体 → 0×15+1×10；kill 3 剩 22 → 0×15+1×7
     await page.evaluate(() => __planetwar.prodSetup({
       planets: [{ id: 1, owner: 'player', garrison: 25, acc: -1000 }],
     }));
+    const full25 = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
     const killed2 = await page.evaluate(() => __planetwar.killGarrison(1, 3));
     const three = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
-    const threeOk = killed2 === 3 && three.length === 22 && inv(three) && Math.max(...three) === 2
-      && three.slice(20).every(r => r === 2);
+    const threeOk = same(full25, expect.e25) && killed2 === 3 && same(three, expect.e22)
+      && Math.max(...three) === 1 && three.slice(15).every(r => r === 1);
     // ④ 稳定性：间隔 250ms 连采 3 次，重排生效且稳定
     const samples = [];
     for (let i = 0; i < 3; i++) {
       if (i > 0) await new Promise(r => setTimeout(r, 250));
       samples.push(await page.evaluate(() => __planetwar.prodProbe().planets[1].rings));
     }
-    const stableOk = samples.every(r => r.length === 22 && inv(r) && Math.max(...r) === 2);
+    const stableOk = samples.every(r => same(r, expect.e22));
+    // ⑤ 容量随星球增长：L4(r43) 首环 25，26 体 → 0×25+1×1
+    await page.evaluate(() => __planetwar.prodSetup({
+      planets: [{ id: 1, owner: 'player', level: 4, garrison: 26, acc: -1000 }],
+    }));
+    const l4 = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
+    const l4Ok = same(l4, expect.eL4) && expect.eL4.join(',') === Array(25).fill(0).concat([1]).join(',');
     return {
-      pass: staticOk && ready.ok && baseOk && coreOk && threeOk && stableOk && errs.length === 0,
-      expect: '8 处重排调用 + orbitR 两处初始化齐备；15 体基线 0×10+1×5；kill 8 剩 7 体 ring 全 0；25→22 体 0×10+1×10+2×2；250ms 连采 3 次不变量稳定成立',
-      actual: { ready: ready.ok, staticOk, baseOk, coreOk, threeOk, stableOk,
-        killed, killed2, base, after, three, samples, errors: errs.slice(0, 4) },
+      pass: staticOk && ready.ok && baseOk && coreOk && threeOk && stableOk && l4Ok && errs.length === 0,
+      expect: 'RING_OFFSET/RING_GAP/ORB_STEP/ringCap 与 8 处重排调用齐备；L1 15 体全 ring0（视觉铺满）；kill 8 剩 7 全 0；25→0×15+1×10、kill 3 剩 22→0×15+1×7；250ms 连采 3 次稳定；L4 26 体→0×25+1×1',
+      actual: { ready: ready.ok, staticOk, baseOk, coreOk, threeOk, stableOk, l4Ok,
+        killed, killed2, base, after, full25, three, samples, l4, expect, errors: errs.slice(0, 4) },
     };
   } finally { await bc.close(); }
 });
