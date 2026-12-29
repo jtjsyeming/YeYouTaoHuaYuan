@@ -17,6 +17,7 @@ import {
   readTetris,
   sleep,
   trackErrors,
+  waitForValueStable,
 } from './helpers.mjs';
 
 const SK = 'jtjsym.tetris.session';
@@ -29,22 +30,11 @@ const filled = st => st.cells.filter(c => c !== EMPTY_COLOR).length;
 const readSession = page => page.evaluate(k => sessionStorage.getItem(k), SK);
 const storedBest = page => page.evaluate(k => localStorage.getItem(k), BK);
 
-/** 等分数稳定：连续两次读数相等且静默 ≥ quietMs 才认终值。
- *  背景：软降松手（pointerup）与最后一拍渲染各要一次 SignalR 往返，
- *  弱机权威终值比 DOM 瞬时值多 1~2 拍（P-195 / 《106》）。
+/** D24-7 的取数稳定值口径（薄封装，P-195 / 《106》）：通用逻辑见 helpers.waitForValueStable（P-196 / 《107》）。
  *  静默 400ms > 2×(松手往返 + 渲染往返 + 一拍 50ms)，覆盖弱机余量；
- *  timeoutMs=5000 兜底（超时返回最后读数，行为与现状一致不再恶化）。
  *  重力（DropPiece）不加分成滴，只走锁定分支，故"稳定"即"冻结"。 */
 async function waitForScoreStable(page, quietMs = 400, timeoutMs = 5000) {
-  let last = Number((await readTetris(page)).score);
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    await sleep(quietMs);
-    const cur = Number((await readTetris(page)).score);
-    if (cur === last) return cur;
-    last = cur;
-  }
-  return last;
+  return waitForValueStable(page, async p => Number((await readTetris(p)).score), { quietMs, timeoutMs });
 }
 
 /** 站内切页往返（客户端路由：组件 Dispose → 新 circuit 回来。这是 D-24 的主场景） */
@@ -109,6 +99,8 @@ test.describe('D24 俄罗斯方块对局会话保持', () => {
 
     await leaveAndReturn(page);
     await expect.poll(async () => sig(await readTetris(page)), { timeout: 8000 }).toBe(s);
+    // P-196 / 《107》：暂停态与盘面分两批 SignalR 渲染，弱机下盘面先到而暂停态后到 ⇒ 等 paused 落定再比对
+    await expect.poll(async () => (await readTetris(page)).paused, { timeout: 8000 }).toBe(true);
 
     const after = await readTetris(page);
     const gap = Number(before.score) - Number(after.score);

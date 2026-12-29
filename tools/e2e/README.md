@@ -105,6 +105,14 @@ dotnet run --project ../../jtjsym/jtjsym --no-launch-profile --environment Devel
 
 > ⚠ `scopedCssLoaded` 用 `cssRules.length > 0` 判定，不能只数 `<link>` —— 404 的样式表在 `document.styleSheets` 里**仍占一项**。
 
+### 3.2 竞态断言规范（P-196 / 《107》）
+
+1. 凡断言对象受**服务端定时器驱动**且经 **SignalR 渲染**（Tetris score/暂停态/难度等），精确断言必须先过 `waitForValueStable`（`tests/helpers.mjs`）；禁止"事件后立即读 DOM + toBe 精确值"（D24-7 假红 P-195 的根因）。
+2. 客户端定时器页面的节奏类断言（TRIS 等）如出现弱机抖动，同样收敛到稳定值口径。
+3. 新增计时器驱动页面/用例，核对清单必须包含「哨兵覆盖确认」（spec 是否在 `tools/e2e/scripts/flake-stress.mjs` 的 `SENTINEL_SPECS`）。
+
+**棘轮口径**：`node tools/e2e/scripts/flake-stress.mjs` 用 `worker_threads` 占满 CPU，对 `SENTINEL_SPECS` 跑 `--repeat-each=2`（`retries` 仍为 0，P-176），挂在隔日夜间全量之后。基线 0、持续绿；哨兵红 = 新 flake，要么改稳定值口径修复，要么登记 P-xxx 进 `ALLOW` 豁免清单（须核对清单说明）。**`ALLOW` 只许减不许增，且命中豁免仍计红**（豁免≠绿灯，只是免于"当场修"，逼着台账跟踪销号）；每轮核对清单须复核其长度。
+
 ## 4. 用例 ↔ 文件映射
 
 | spec | 覆盖用例 | 权威来源 |

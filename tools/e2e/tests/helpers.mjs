@@ -21,6 +21,21 @@ export const TETROMINO_COLORS = {
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/** 等待 readFn 的返回值稳定：连续两次相等且静默 ≥ quietMs 才认终值。
+ *  适用：服务端定时器驱动 + SignalR 渲染的状态（权威值领先 DOM 1~2 拍）。
+ *  P-196 / 《107》：计时器类页面的精确断言**必须**走本辅助，禁止瞬时值精确相等。 */
+export async function waitForValueStable(page, readFn, { quietMs = 400, timeoutMs = 5000 } = {}) {
+  let last = await readFn(page);
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    await sleep(quietMs);
+    const cur = await readFn(page);
+    if (cur === last) return cur;
+    last = cur;
+  }
+  return last;
+}
+
 /**
  * 用例断言。失败不中断本场景，最终汇总到同一个 test() 结果。
  * 约定：id 用《07》的用例编号，detail 写实测值，失败时可直接回溯用例。

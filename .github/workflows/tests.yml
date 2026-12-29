@@ -229,6 +229,12 @@ jobs:
           PW_OUTPUT_DIR: ${{ runner.temp }}/pw-results
         run: npx playwright test --project=chromium
 
+      # P-196 / 《107》竞态哨兵：弱机 CPU 竞争下重跑计时类 spec，基线 0 只减不增。
+      # 复用上面自检步骤起的 14074（不碰 webServer）；双周/手动全量不挂，以隔日哨兵为准控制预算。
+      - name: 竞态哨兵（P-196 棘轮：弱机压测计时类用例）
+        if: github.event_name == 'schedule' && (steps.fwguard.outputs.need == 'dailyfull' || steps.fwguard.outputs.need == 'skip')
+        run: node tools/e2e/scripts/flake-stress.mjs
+
       # 双周六奇周 / 手动：双浏览器全量（Firefox 是 P-017 的常态观测窗口）
       # 预期行为：双周六当天每日条（22:00）与双周条（23:00）各自触发独立 run，当天会有
       # 两次 chromium 全量 —— 隔日全量按 %j 奇偶，双周条在其上叠加 firefox，预算核算按此口径。
