@@ -847,15 +847,19 @@ ft('FT-121', 'planetwar', 'PW-17 喂经验连续化：驻停逐秒 1 滴、燃�
   } finally { await bc.close(); }
 });
 
-// D-142 / 《101》S3 + D-143 / 《103》S4：驻停环容量前缀重排不变量（PW-18 / FT-122）
-ft('FT-122', 'planetwar', 'PW-18 驻停环容量前缀不变量：第一环视觉铺满后外扩、缩减回收（D-142 / D-143）', async (browser, ctx) => {
+// D-142 / 《101》S3 + D-143 / 《103》S4 + D-145 / 《105》S4：驻停环容量前缀与恒满呈现（PW-18 / FT-122）
+ft('FT-122', 'planetwar', 'PW-18 驻停环容量前缀与恒满呈现：铺满外扩、缩减回收、派兵 0.4s 摊匀（D-142 / D-143 / D-145）', async (browser, ctx) => {
   const src = readSrc('jtjsym/jtjsym/wwwroot/js/planetwar.js');
   const staticOk = src.includes('function reSlotGarrison(p)')
     && (src.match(/reSlotGarrison\(/g) || []).length === 9    // 1 处定义 + 8 处成员变更点
     && src.includes('o.orbitR = Math.hypot(o.x - p.x, o.y - p.y)')
     && src.includes('o.slotA += w;')
     && /\bRING_OFFSET\s*=\s*10\b/.test(src) && /\bRING_GAP\s*=\s*12\b/.test(src)
-    && /\bORB_STEP\s*=\s*13\b/.test(src) && src.includes('function ringCap(p, ring)');
+    && /\bORB_STEP\s*=\s*13\b/.test(src) && src.includes('function ringCap(p, ring)')
+    && src.includes('o.angle += dA * Math.min(1, 8 * dt)')
+    && src.includes('const head = p.garrison[0] ? p.garrison[0].angle : 0')
+    && src.includes('ctx.globalAlpha = 0.75;')
+    && src.includes('ctx.lineTo(o.x + dx / d * 6, o.y + dy / d * 6)');
   const { ctx: bc, page, errs } = await fresh(browser);
   try {
     await open(page, ctx.base + '/planetwar', 900);
@@ -907,11 +911,35 @@ ft('FT-122', 'planetwar', 'PW-18 驻停环容量前缀不变量：第一环视�
     }));
     const l4 = await page.evaluate(() => __planetwar.prodProbe().planets[1].rings);
     const l4Ok = same(l4, expect.eL4) && expect.eL4.join(',') === Array(25).fill(0).concat([1]).join(',');
+    // ⑥ 判据 A（D-145 生产稳态）：8 体真实生产 6s → 14 体 + 0.1s 归位，相邻角 gap ∈ [14°, 38°]
+    // ⑦ 判据 B（D-145 派兵收敛）：14 体 kill 7 → step 0.05×8（0.4s），gapMax ≤ 65° 且 gapMin ≥ 35°
+    const ab = await page.evaluate(() => {
+      const D = window.__planetwar, DT = 0.05;
+      const gapsOf = id => {
+        const pr = D.attackProbe(), p = pr.planets[id];
+        const angs = pr.orbs.filter(o => o.planetId === id && o.mode === 'garrison')
+          .map(o => Math.atan2(o.y - p.y, o.x - p.x)).sort((a, b) => a - b);
+        const gaps = angs.map((a, i) => (angs[i + 1] - a) * 180 / Math.PI
+          || (i === angs.length - 1 ? (angs[0] + 2 * Math.PI - a) * 180 / Math.PI : 360));
+        return { n: angs.length, min: +Math.min(...gaps).toFixed(2), max: +Math.max(...gaps).toFixed(2),
+          gaps: gaps.map(g => +g.toFixed(1)) };
+      };
+      D.prodSetup({ planets: [{ id: 1, owner: 'player', garrison: 8 }] });
+      D.step(DT, 122);                                    // 6s 真实生产至 14 体 + 0.1s 归位（避开第 120 帧产体同帧瞬态）
+      const A = gapsOf(1);
+      D.prodSetup({ planets: [{ id: 1, owner: 'player', garrison: 14 }] });
+      D.killGarrison(1, 7);
+      D.step(DT, 8);
+      const B = gapsOf(1);
+      return { A, B };
+    });
+    const aOk = ab.A.n === 14 && ab.A.min >= 14 && ab.A.max <= 38;
+    const bOk = ab.B.n === 7 && ab.B.max <= 65 && ab.B.min >= 35;
     return {
-      pass: staticOk && ready.ok && baseOk && coreOk && threeOk && stableOk && l4Ok && errs.length === 0,
-      expect: 'RING_OFFSET/RING_GAP/ORB_STEP/ringCap 与 8 处重排调用齐备；L1 15 体全 ring0（视觉铺满）；kill 8 剩 7 全 0；25→0×15+1×10、kill 3 剩 22→0×15+1×7；250ms 连采 3 次稳定；L4 26 体→0×25+1×1',
-      actual: { ready: ready.ok, staticOk, baseOk, coreOk, threeOk, stableOk, l4Ok,
-        killed, killed2, base, after, full25, three, samples, l4, expect, errors: errs.slice(0, 4) },
+      pass: staticOk && ready.ok && baseOk && coreOk && threeOk && stableOk && l4Ok && aOk && bOk && errs.length === 0,
+      expect: 'RING_OFFSET/RING_GAP/ORB_STEP/ringCap、8 处重排、8/s 归位、环首锚定与飞行体半透明短尾齐备；L1 15 体全 ring0；kill 8 剩 7 全 0；25→0×15+1×10、kill 3 剩 22→0×15+1×7；250ms 连采 3 次稳定；L4 26 体→0×25+1×1；判据 A 生产稳态 14 体（6s 生产 +0.1s 归位）gap∈[14°,38°]；判据 B 派兵 14→7 后 0.4s gapMax≤65° 且 gapMin≥35°',
+      actual: { ready: ready.ok, staticOk, baseOk, coreOk, threeOk, stableOk, l4Ok, aOk, bOk,
+        killed, killed2, base, after, full25, three, samples, l4, ab, expect, errors: errs.slice(0, 4) },
     };
   } finally { await bc.close(); }
 });

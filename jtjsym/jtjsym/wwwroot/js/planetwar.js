@@ -5,6 +5,7 @@
 // R17 / R18 / D-140 / D-141（《91》，C-147）：中立争夺血条制、无限生产与轨道环外扩（互撞网格化）、AI 解冻、喂经验驻停逐秒连续化。
 // D-142（《101》，C-154）：驻停轨道环动态重排（ring/slot 恒按 garrison 下标推导，缩减自动回收、dock 槽位角归位、半径滑动收敛）。
 // D-143（《103》，C-155）：驻停环周长容量化（RING_OFFSET=10 / RING_GAP=12 / ORB_STEP=13，第一环视觉铺满后外扩、环距清晰可分）。
+// D-145（《105》，C-156；吸收《104》/D-144）：环首锚定 + 归位 8/s（派兵后 ≤0.4s 摊匀）+ 飞行体半透明短尾视觉剥离。
 // 纯客户端实时模拟：60fps swarm + Canvas 渲染 + Pointer 交互，不新增服务端服务、v1 无持久化。
 // 生命周期对齐 gamekeyboard.js（register/unregister）与 D-46 教训：切页暂停 rAF、dispose 彻底解绑。
 
@@ -331,9 +332,18 @@ export function init(canvas, hooks = {}) {
       drainAcc: 0,                           // R5 / D-134：攻城离散滴血累加器（攒满 1s 扣整 1 滴）
       healAcc: 0,                            // D-139 / D-141：回血/喂经验驻停离散累加器（攒满 1s 体 -1）
     };
+    // D-145：新体落当前环最大空档中点，避免批量建体时按历史 n 末槽错位扎堆
+    let a = 0;
+    const cur = p.garrison.filter(x => x.ring === 0).map(x => x.angle).sort((x, y) => x - y);
+    if (cur.length) {
+      let best = -1;
+      for (let i = 0; i < cur.length; i++) {
+        const gap = i === cur.length - 1 ? cur[0] + Math.PI * 2 - cur[i] : cur[i + 1] - cur[i];
+        if (gap > best) { best = gap; a = i === cur.length - 1 ? cur[i] + gap / 2 : (cur[i] + cur[i + 1]) / 2; }
+      }
+    }
     p.garrison.push(o); g.orbs.push(o);
-    reSlotGarrison(p);                       // D-142：入环重排（①/8）
-    const a = o.slotA;
+    reSlotGarrison(p);                       // D-142：入环重排（①/8）；o.slotA 为目标槽位，o.angle 由 8/s 平滑归位
     o.angle = a;
     o.orbitR = ringR(p, o.ring);
     o.x = p.x + Math.cos(a) * o.orbitR; o.y = p.y + Math.sin(a) * o.orbitR;
@@ -347,16 +357,20 @@ export function init(canvas, hooks = {}) {
     reSlotGarrison(p);                       // D-142：入环重排（②/8）
   }
 
-  // D-143：驻停环容量化重排 —— 按每环周长容量依次填满后外扩（替代 R18 固定每环 10 体）
+  // D-145：驻停环容量化重排 + 环首锚定 —— 按周长容量切环，环内按当前实际体数均分、锚定环首相位
   function reSlotGarrison(p) {
-    let i = 0;
-    for (let ring = 0; i < p.garrison.length; ring++) {
-      const cap = ringCap(p, ring), base = ring * Math.PI / cap;   // 逐环错相半槽
-      for (let s = 0; s < cap && i < p.garrison.length; s++, i++) {
+    let i = 0, ring = 0;
+    const head = p.garrison[0] ? p.garrison[0].angle : 0;   // D-145：以环首体当前真实角为相位锚
+    while (i < p.garrison.length) {
+      const cap = ringCap(p, ring);                         // D-143：每环周长容量（满环时即实际体数）
+      const n = Math.min(cap, p.garrison.length - i);       // D-145：未满环按当前实际体数均分，不留半圈空档
+      const base = ring * Math.PI / n;                      // 逐环错相半槽
+      for (let s = 0; s < n; s++, i++) {
         const o = p.garrison[i];
         o.ring = ring;
-        o.slotA = s / cap * Math.PI * 2 + base;
+        o.slotA = head + s / n * Math.PI * 2 + base;        // 相对分布锚定环首，不重置绝对相位
       }
+      ring++;
     }
   }
 
@@ -614,7 +628,7 @@ export function init(canvas, hooks = {}) {
         o.slotA += w;                                                   // 槽位随本体同速漂移：归位力只消除初始角差，不停转
         let dA = o.slotA - o.angle;
         dA = Math.atan2(Math.sin(dA), Math.cos(dA));                    // 最短角差
-        o.angle += dA * Math.min(1, 1.5 * dt);                          // D-142：dock 扎堆 ~1-2s 内温和摊匀
+        o.angle += dA * Math.min(1, 8 * dt);                            // D-145：摊匀 2s+ → ≤0.4s，仍指数平滑无瞬移
         o.x = p.x + Math.cos(o.angle) * o.orbitR;
         o.y = p.y + Math.sin(o.angle) * o.orbitR;
       } else if (o.mode === 'flight') {
@@ -883,8 +897,17 @@ export function init(canvas, hooks = {}) {
     }
     for (const o of g.orbs) {
       const c = COLORS[o.faction];
+      if (o.mode === 'flight') {
+        ctx.globalAlpha = 0.75;                               // D-145：飞行态半透明
+        // 速度方向 6px 短尾线（指向目标）
+        const dx = o.tx - o.x, dy = o.ty - o.y, d = Math.hypot(dx, dy) || 1;
+        ctx.strokeStyle = c.main; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(o.x, o.y);
+        ctx.lineTo(o.x + dx / d * 6, o.y + dy / d * 6); ctx.stroke();
+      }
       ctx.fillStyle = c.main;
       ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
+      if (o.mode === 'flight') ctx.globalAlpha = 1;           // 恢复，不影响后续绘制
       if (o.strong) {
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(o.x, o.y, o.r + 2.5, 0, Math.PI * 2); ctx.stroke();
